@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -28,6 +28,57 @@ SWAPS: dict[str, tuple[int, int, int] | None] = {
 
 
 @dataclass(frozen=True)
+class IirSettings:
+    """Effects mode. Same values and limits as the Android app."""
+
+    enabled: bool = False
+    mode: str = "abs"
+    memory: float = 0.8
+    a_fast: float = 0.35
+    gain: float = 5.0
+    thr: float = 2.0
+    gamma: float = 1.0
+    blur: float = 1.5
+    dim: float = 0.15
+    glow_sigma: float = 14.0
+    glow_strength: float = 1.2
+    white: bool = True
+    refresh_sec: float = 0.0
+    scale: float = 0.5
+    lock_exposure: bool = False
+
+
+IIR_MODES: tuple[tuple[str, str, str], ...] = (
+    ("gray", "Сиво ±", "Signed gray"),
+    ("abs", "Черно", "Black"),
+    ("mask", "Маска", "Mask"),
+    ("add", "Добавяне", "Add"),
+    ("glow", "Сияние", "Glow"),
+    ("color", "± цвят", "± color"),
+    ("frozen", "Замразен", "Frozen"),
+)
+
+IIR_PRESETS: dict[str, dict] = {
+    "insects": dict(
+        enabled=True, mode="abs", memory=0.2, a_fast=0.5, gain=6.0, thr=3.0, blur=1.5, dim=0.0, scale=0.5
+    ),
+    "grass": dict(
+        enabled=True, mode="add", memory=0.8, a_fast=0.3, gain=4.0, thr=2.0, blur=1.5, dim=0.85, white=False
+    ),
+    "vapor": dict(
+        enabled=True, mode="color", memory=4.0, a_fast=0.25, gain=6.0, thr=1.5, gamma=0.6, blur=4.0, dim=0.15
+    ),
+    "moon": dict(
+        enabled=True, mode="frozen", memory=5.0, gain=5.0, thr=1.5, blur=2.0, refresh_sec=20.0, dim=0.0
+    ),
+}
+
+
+def apply_preset(fx: IirSettings, name: str) -> IirSettings:
+    return replace(fx, **IIR_PRESETS[name])
+
+
+@dataclass(frozen=True)
 class Settings:
     delay: int = 1
     off_r: int = 0
@@ -37,6 +88,7 @@ class Settings:
     glow: bool = False
     swap: str = "none"
     span: int = 30
+    fx: IirSettings = field(default_factory=IirSettings)
 
 
 def channel_delays(
@@ -162,6 +214,133 @@ def render_frame(history: Sequence[np.ndarray], settings: Settings) -> np.ndarra
     return extract(history, delay_b, delay_g, delay_r, sigma, settings.glow, settings.swap)
 
 
+def _soft(image: np.ndarray, sigma: float) -> np.ndarray:
+    if sigma < 0.2:
+        return image
+    return cv2.GaussianBlur(image, (0, 0), sigmaX=sigma, sigmaY=sigma)
+
+
+class IirMotion:
+    """Two leaky integrators per pixel. No frame queue.
+
+    fast += a_fast * (frame - fast)
+    slow += a_slow * (frame - slow)
+    d = fast - slow
+    """
+
+    def __init__(self) -> None:
+        self.size: tuple[int, int] | None = None
+        self.kind = ""
+        self.ready = False
+        self.frame_index = 0
+        self.fast: np.ndarray | None = None
+        self.slow: np.ndarray | None = None
+        self.ref: np.ndarray | None = None
+        self.freeze_now = False
+
+    def reset(self) -> None:
+        self.ready = False
+        self.frame_index = 0
+
+    def render(self, frame: np.ndarray, fx: IirSettings, fps: float) -> np.ndarray:
+        height, width = frame.shape[:2]
+        if width < 2 or height < 2:
+            return frame
+        scale = min(1.0, max(0.25, float(fx.scale)))
+        dw = min(width, max(32, round(width * scale)))
+        dh = min(height, max(32, round(height * scale)))
+        dw -= dw % 2
+        dh -= dh % 2
+        kind = "frozen" if fx.mode == "frozen" else "iir"
+        if (dw, dh) != self.size or kind != self.kind:
+            self.size = (dw, dh)
+            self.kind = kind
+            self.ready = False
+        if (dw, dh) == (width, height):
+            small = frame
+        else:
+            small = cv2.resize(frame, (dw, dh), interpolation=cv2.INTER_AREA)
+        f = small.astype(np.float32)
+        rate = min(120.0, max(1.0, float(fps)))
+        if kind == "frozen":
+            diff = self._frozen(f, fx, rate)
+        else:
+            a_fast = min(1.0, max(0.01, float(fx.a_fast)))
+            memory = min(10.0, max(0.1, float(fx.memory)))
+            a_slow = min(1.0, max(0.0001, 1.0 / (rate * memory)))
+            if not self.ready or self.fast is None or self.slow is None:
+                self.fast = f.copy()
+                self.slow = f.copy()
+                self.ready = True
+            self.fast += a_fast * (f - self.fast)
+            self.slow += a_slow * (f - self.slow)
+            diff = _soft(self.fast - self.slow, float(fx.blur))
+        out = np.clip(shade(f, diff, fx), 0, 255).astype(np.uint8)
+        if (dw, dh) != (width, height):
+            out = cv2.resize(out, (width, height), interpolation=cv2.INTER_LINEAR)
+        return out
+
+    def _frozen(self, f: np.ndarray, fx: IirSettings, fps: float) -> np.ndarray:
+        period = round(fps * float(fx.refresh_sec))
+        due = fx.refresh_sec > 0.05 and period > 0 and self.frame_index % period == 0
+        if not self.ready or self.ref is None or self.freeze_now or due:
+            self.ref = _soft(f, 2.0)
+            self.ready = True
+            self.freeze_now = False
+        self.frame_index += 1
+        return _soft(f, 2.0) - self.ref
+
+
+def shade(f: np.ndarray, diff: np.ndarray, fx: IirSettings) -> np.ndarray:
+    """Turn the per-pixel difference into the picture for the chosen mode."""
+    mode = fx.mode
+    gain = float(fx.gain)
+    thr = float(fx.thr)
+    dim = min(1.0, max(0.0, float(fx.dim)))
+    gamma = min(2.0, max(0.2, float(fx.gamma)))
+    absolute = np.abs(diff)
+    if mode == "gray":
+        return diff + 128.0
+    if mode == "mask":
+        mag = absolute.max(axis=2, keepdims=True)
+        mask = np.clip((mag - thr) / 25.0, 0.0, 1.0) ** gamma
+        return f * (dim + (1.0 - dim) * mask)
+    if mode == "glow":
+        mag = np.clip((absolute.max(axis=2) - thr) * gain, 0.0, 255.0)
+        core = _soft(mag, 2.0)
+        halo = _soft(mag, min(40.0, max(1.0, float(fx.glow_sigma))))
+        g = np.clip((core * 0.6 + halo * float(fx.glow_strength)) / 255.0, 0.0, 1.0)[..., None]
+        base = (f / 255.0) * dim
+        return (1.0 - (1.0 - base) * (1.0 - g)) * 255.0
+    if mode == "color":
+        lum = diff.mean(axis=2)
+        amp = np.abs(lum)
+        mask = np.clip((amp - thr) / 10.0, 0.0, 1.0) ** gamma
+        amount = amp * gain * mask
+        out = f * dim
+        out[:, :, 2] += np.where(lum >= 0, amount, 0.0)
+        out[:, :, 0] += np.where(lum < 0, amount, 0.0)
+        return out
+    moved = np.maximum(absolute - thr, 0.0)
+    if fx.white:
+        moved = np.repeat(moved.max(axis=2, keepdims=True), 3, axis=2)
+    if mode == "add":
+        return f * dim + moved * gain
+    return moved * gain
+
+
+def render(
+    history: Sequence[np.ndarray],
+    settings: Settings,
+    iir: IirMotion | None,
+    fps: float,
+) -> np.ndarray:
+    """Effects mode when it is on, otherwise the delay mix."""
+    if settings.fx.enabled and iir is not None:
+        return iir.render(history[-1], settings.fx, fps)
+    return render_frame(history, settings)
+
+
 def export_video(
     src: str,
     dst: str,
@@ -182,6 +361,7 @@ def export_video(
         total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         span = max(2, int(settings.span))
         history: deque[np.ndarray] = deque(maxlen=span * 2 + 3)
+        iir = IirMotion() if settings.fx.enabled else None
         while True:
             if cancel is not None and cancel():
                 break
@@ -189,7 +369,7 @@ def export_video(
             if not ok:
                 break
             history.append(normalize(frame))
-            out = render_frame(history, settings)
+            out = render(history, settings, iir, fps)
             if writer is None:
                 height, width = out.shape[:2]
                 ext = os.path.splitext(dst)[1].lower()
@@ -264,6 +444,26 @@ def _self_test() -> None:
 
     glow_effect = render_frame(history, Settings(delay=1, span=30, glow=True, blur=2))
     assert int(glow_effect[50, 85, 0]) > int(effect[50, 85, 0]) - 5
+
+    calm = np.full((64, 96, 3), 90, np.uint8)
+    for mode, _bg, _en in IIR_MODES:
+        fx = IirSettings(enabled=True, mode=mode, scale=1.0)
+        iir = IirMotion()
+        for _ in range(5):
+            still_out = iir.render(calm, fx, 30.0)
+        assert still_out.shape == calm.shape, mode
+        if mode == "gray":
+            assert np.all(np.abs(still_out.astype(int) - 128) <= 1), mode
+        elif mode in ("abs", "frozen"):
+            assert int(still_out.max()) == 0, mode
+        moving = calm.copy()
+        cv2.circle(moving, (48, 32), 10, (250, 250, 250), -1)
+        hit = iir.render(moving, fx, 30.0)
+        assert int(np.abs(hit.astype(int) - still_out.astype(int))[32, 48].max()) > 10, mode
+    for name in IIR_PRESETS:
+        fx = apply_preset(IirSettings(), name)
+        assert fx.enabled
+        IirMotion().render(calm, fx, 30.0)
     print("engine tests: ok")
 
 

@@ -29,7 +29,17 @@ except Exception as exc:
     )
     raise SystemExit(1) from exc
 
-from engine import Settings, export_video, normalize, render_frame
+from engine import (
+    IIR_MODES,
+    IirMotion,
+    IirSettings,
+    Settings,
+    apply_preset,
+    export_video,
+    normalize,
+    render,
+    render_frame,
+)
 
 BG = "#10120f"
 PANEL = "#191c18"
@@ -75,6 +85,27 @@ OPEN_TYPES = (
 )
 SAVE_TYPES = (("MP4", "*.mp4"), ("AVI", "*.avi"))
 BLUR_MAX = 24
+SIDE = "#141712"
+SIDE_W = 380
+FX_SLIDERS = (
+    ("memory", "Памет", "Memory", 0.1, 10.0, 0.1),
+    ("a_fast", "Изглаждане", "Smoothing", 0.1, 0.6, 0.01),
+    ("gain", "Усилване", "Gain", 1.0, 12.0, 0.1),
+    ("thr", "Праг", "Threshold", 0.0, 10.0, 0.1),
+    ("gamma", "Гама", "Gamma", 0.4, 1.0, 0.01),
+    ("blur", "Блур", "Blur", 0.0, 8.0, 0.1),
+    ("dim", "Оригинал", "Original", 0.0, 1.0, 0.01),
+    ("glow_sigma", "Ореол", "Halo", 4.0, 30.0, 1.0),
+    ("glow_strength", "Сила на ореола", "Halo strength", 0.0, 2.0, 0.01),
+    ("refresh_sec", "Обновяване", "Refresh", 0.0, 60.0, 1.0),
+    ("scale", "Мащаб", "Scale", 0.25, 1.0, 0.05),
+)
+FX_PRESETS = (
+    ("insects", "Капки", "Drops"),
+    ("grass", "Трева", "Grass"),
+    ("vapor", "Пара", "Vapor"),
+    ("moon", "Луна", "Moon"),
+)
 
 
 def enable_dpi_awareness() -> None:
@@ -199,7 +230,7 @@ class MotionApp:
         self.root.withdraw()
         self.root.title("Motion Extraction")
         self.root.configure(bg=BG)
-        self.root.minsize(920, 700)
+        self.root.minsize(1000, 640)
         try:
             ppi = float(self.root.winfo_fpixels("1i"))
             if ppi > 1:
@@ -267,6 +298,12 @@ class MotionApp:
         self.demo_static: np.ndarray | None = None
         self.demo_i = 0
         self.english = False
+        self.iir = IirMotion()
+        self.fx_on = False
+        self.fx_mode = "abs"
+        self.fx_reset = 0
+        self.fx_reset_seen = 0
+        self.ae_locked = False
 
         self._build()
         self._place_window()
@@ -350,33 +387,48 @@ class MotionApp:
         self.flag.bind("<Button-1>", self.toggle_language)
         self.draw_flag()
 
-        rule = tk.Frame(self.root, bg=ACCENT, height=2)
-        rule.grid(row=2, column=0, sticky="ew", padx=18, pady=(8, 0))
-        rule.grid_propagate(False)
+        body = tk.Frame(self.root, bg=BG)
+        body.grid(row=1, column=0, sticky="nsew", padx=18, pady=(8, 0))
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        left = tk.Frame(body, bg=BG)
+        left.grid(row=0, column=0, sticky="nsew")
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(0, weight=1)
+        self.side = tk.Frame(
+            body, bg=SIDE, width=SIDE_W, height=520, highlightbackground=LINE, highlightthickness=1
+        )
+        self.side.grid(row=0, column=1, sticky="ns", padx=(12, 0))
+        self.side.pack_propagate(False)
 
-        self.preview = tk.Frame(self.root, bg="#070807")
-        self.preview.grid(row=1, column=0, sticky="nsew", padx=18, pady=(8, 0))
+        self.preview = tk.Frame(left, bg="#070807")
+        self.preview.grid(row=0, column=0, sticky="nsew")
         self.canvas = tk.Canvas(
             self.preview,
             bg="#070807",
             highlightthickness=0,
             bd=0,
-            width=800,
-            height=180,
+            width=560,
+            height=300,
         )
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<MouseWheel>", self.on_blur_wheel)
         self.placeholder_id = self.canvas.create_text(
-            450,
-            210,
-            text=self.tr("Отвори клип, камера или демо\nНеподвижното става сиво, движението остава", "Open a clip, the camera, or the demo\nStill areas turn gray, motion stays"),
+            280,
+            150,
+            text=self.tr(
+                "Отвори клип, камера или демо\nНеподвижното става сиво, движението остава",
+                "Open a clip, the camera, or the demo\nStill areas turn gray, motion stays",
+            ),
             fill=MUTED,
             font=("Segoe UI", 13),
             justify="center",
         )
+        rule = tk.Frame(left, bg=ACCENT, height=2)
+        rule.grid(row=1, column=0, sticky="ew", pady=(8, 0))
 
-        self.seek_row = tk.Frame(self.root, bg=BG)
-        self.seek_row.grid(row=3, column=0, sticky="ew", padx=18, pady=(8, 0))
+        self.seek_row = tk.Frame(left, bg=BG)
+        self.seek_row.grid(row=2, column=0, sticky="ew", pady=(8, 0))
         self.seek_var = tk.IntVar(value=0)
         self.seek_scale = self._scale(self.seek_row, self.seek_var, 0, 1, None, TROUGH)
         self.seek_scale.pack(fill="x")
@@ -384,8 +436,8 @@ class MotionApp:
         self.seek_scale.bind("<ButtonRelease-1>", self.on_seek_release)
         self.seek_row.grid_remove()
 
-        transport = tk.Frame(self.root, bg=BG)
-        transport.grid(row=4, column=0, sticky="ew", padx=18, pady=(10, 0))
+        transport = tk.Frame(left, bg=BG)
+        transport.grid(row=3, column=0, sticky="ew", pady=(10, 0))
         self.open_btn = self._button(transport, "Отвори клип", self.on_open, primary=True)
         self.camera_btn = self._button(transport, "Камера", self.on_camera)
         self.demo_btn = self._button(transport, "Демо", self.on_demo)
@@ -403,44 +455,95 @@ class MotionApp:
         ):
             button.pack(side="left", padx=(0, 8))
 
-        delay_row = tk.Frame(self.root, bg=BG)
-        delay_row.grid(row=5, column=0, sticky="ew", padx=18, pady=(14, 0))
-        self.delay_caption = self._caption(delay_row, self.tr("Изместване", "Delay"))
-        self.delay_caption.pack(side="left")
+        self._build_side()
+
+        status = tk.Frame(self.root, bg=BG)
+        status.grid(row=2, column=0, sticky="ew", padx=18, pady=(8, 14))
+        self.detail = tk.Label(status, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), anchor="w")
+        self.detail.pack(side="left", fill="x", expand=True)
+        self.message = tk.Label(status, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), anchor="e")
+        self.message.pack(side="right")
+
+        self.root.bind("<space>", self.on_space)
+        self.root.bind("<Left>", lambda e: self.nudge_delay(-1))
+        self.root.bind("<Right>", lambda e: self.nudge_delay(1))
+        self.refresh_glow_button()
+        self._ready = True
+        self.update_labels()
+
+    def _side_head(self, parent: tk.Misc, text: str) -> tuple[tk.Label, tk.Label]:
+        row = tk.Frame(parent, bg=SIDE)
+        row.pack(fill="x")
+        caption = tk.Label(row, text=text, bg=SIDE, fg=MUTED, font=("Segoe UI", 10), anchor="w")
+        caption.pack(side="left")
+        value = tk.Label(row, text="", bg=SIDE, fg=TEXT, font=("Segoe UI", 9), anchor="e")
+        value.pack(side="right")
+        return caption, value
+
+    def _menu_button(self, parent: tk.Misc) -> tuple[tk.Menubutton, tk.Menu]:
+        button = tk.Menubutton(
+            parent,
+            text="",
+            bg=ACCENT,
+            fg=DARK,
+            activebackground=ACCENT,
+            activeforeground=DARK,
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=8,
+            font=("Segoe UI", 10),
+            cursor="hand2",
+            takefocus=0,
+        )
+        menu = tk.Menu(
+            button,
+            tearoff=0,
+            bg=PANEL,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=DARK,
+            font=("Segoe UI", 10),
+            borderwidth=0,
+        )
+        button["menu"] = menu
+        return button, menu
+
+    def _build_side(self) -> None:
+        side = self.side
+        switch = tk.Frame(side, bg=SIDE)
+        switch.pack(fill="x", padx=12, pady=(12, 10))
+        switch.columnconfigure(0, weight=1, uniform="switch")
+        switch.columnconfigure(1, weight=1, uniform="switch")
+        self.delay_mode_btn = self._button(switch, "Изместване", lambda: self.set_effects(False))
+        self.delay_mode_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self.fx_mode_btn = self._button(switch, "Ефекти", lambda: self.set_effects(True))
+        self.fx_mode_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+
+        self.delay_panel = tk.Frame(side, bg=SIDE)
+        self.delay_panel.pack(fill="both", expand=True, padx=12)
+        panel = self.delay_panel
+        self.delay_caption, self.delay_value = self._side_head(panel, "Изместване")
         self.delay_var = tk.IntVar(value=1)
-        self.delay_scale = self._scale(delay_row, self.delay_var, 1, 30, self.on_setting, TROUGH)
-        self.delay_scale.pack(side="left", fill="x", expand=True, padx=12)
-        self.delay_value = tk.Label(
-            delay_row, text="", bg=BG, fg=TEXT, font=("Segoe UI", 10), width=28, anchor="e"
-        )
-        self.delay_value.pack(side="right")
-
-        blur_row = tk.Frame(self.root, bg=BG)
-        blur_row.grid(row=6, column=0, sticky="ew", padx=18, pady=(6, 0))
-        self.blur_caption = self._caption(blur_row, self.tr("Блур за детайл", "Detail blur"))
-        self.blur_caption.pack(side="left")
+        self.delay_scale = self._scale(panel, self.delay_var, 1, 30, self.on_setting, TROUGH)
+        self.delay_scale.pack(fill="x", pady=(4, 12))
+        self.blur_caption, self.blur_value = self._side_head(panel, "Блур за детайл")
         self.blur_var = tk.IntVar(value=0)
-        self.blur_scale = self._scale(blur_row, self.blur_var, 0, BLUR_MAX, self.on_setting, TROUGH)
-        self.blur_scale.pack(side="left", fill="x", expand=True, padx=12)
+        self.blur_scale = self._scale(panel, self.blur_var, 0, BLUR_MAX, self.on_setting, TROUGH)
+        self.blur_scale.pack(fill="x", pady=(4, 12))
         self.blur_scale.bind("<MouseWheel>", self.on_blur_wheel)
-        self.blur_value = tk.Label(
-            blur_row, text="", bg=BG, fg=TEXT, font=("Segoe UI", 10), width=28, anchor="e"
-        )
-        self.blur_value.pack(side="right")
 
-        actions = tk.Frame(self.root, bg=BG)
-        actions.grid(row=8, column=0, sticky="ew", padx=18, pady=(8, 0))
+        actions = tk.Frame(panel, bg=SIDE)
+        actions.pack(fill="x", pady=(0, 12))
         self.glow_var = tk.BooleanVar(value=False)
         self.glow_btn = self._button(actions, "Сияние", self.on_glow)
         self.glow_btn.pack(side="left")
-        self.colors_caption = tk.Label(actions, text=self.tr("Цветове", "Colors"), bg=BG, fg=MUTED, font=("Segoe UI", 10))
-        self.colors_caption.pack(side="left", padx=(16, 8))
-        self.swap_var = tk.StringVar(value="Оригинал")
-        self.swap_menu = tk.OptionMenu(
-            actions,
-            self.swap_var,
-            *(label for label, _key in SWAP_CHOICES),
+        self.colors_caption = tk.Label(
+            actions, text=self.tr("Цветове", "Colors"), bg=SIDE, fg=MUTED, font=("Segoe UI", 10)
         )
+        self.colors_caption.pack(side="left", padx=(12, 6))
+        self.swap_var = tk.StringVar(value="Оригинал")
+        self.swap_menu = tk.OptionMenu(actions, self.swap_var, *(label for label, _key in SWAP_CHOICES))
         self.swap_menu.configure(
             bg=RAISED,
             fg=TEXT,
@@ -449,7 +552,7 @@ class MotionApp:
             relief="flat",
             highlightthickness=0,
             font=("Segoe UI", 10),
-            padx=10,
+            padx=8,
             pady=4,
         )
         self.swap_menu["menu"].configure(
@@ -460,68 +563,202 @@ class MotionApp:
             font=("Segoe UI", 10),
             borderwidth=0,
         )
-        self.swap_menu.pack(side="left")
+        self.swap_menu.pack(side="left", fill="x", expand=True)
         self.swap_var.trace_add("write", lambda *_: self.on_setting())
-        self.channel_btn = self._button(actions, "Канали", self.toggle_hidden)
-        self.channel_btn.pack(side="left", padx=(8, 0))
 
-        self.hidden = tk.Frame(self.root, bg="#141712", highlightbackground=LINE, highlightthickness=1)
-        self.hidden.grid(row=9, column=0, sticky="ew", padx=18, pady=(10, 0))
-        hidden_head = tk.Frame(self.hidden, bg="#141712")
-        hidden_head.pack(fill="x", padx=12, pady=(10, 0))
+        tk.Frame(panel, bg=LINE, height=1).pack(fill="x", pady=(0, 10))
         self.hidden_title = tk.Label(
-            hidden_head,
-            text="Канално време",
-            bg="#141712",
-            fg=TEXT,
-            font=("Segoe UI", 11, "bold"),
+            panel, text="Канално време", bg=SIDE, fg=TEXT, font=("Segoe UI", 10, "bold"), anchor="w"
         )
-        self.hidden_title.pack(side="left")
-        self.hidden_hint = tk.Label(
-            hidden_head,
-            text="добавя се към основното изместване",
-            bg="#141712",
-            fg=MUTED,
-            font=("Segoe UI", 9),
-        )
-        self.hidden_hint.pack(side="left", padx=(10, 0))
-        self.close_btn = self._button(hidden_head, "Затвори", self.toggle_hidden)
-        self.close_btn.pack(side="right")
+        self.hidden_title.pack(fill="x", pady=(0, 4))
         self.off_r = tk.IntVar(value=0)
         self.off_g = tk.IntVar(value=0)
         self.off_b = tk.IntVar(value=0)
         self.scale_r, self.red_value, self.red_name = self._channel_row("Червено", self.off_r, RED, RED_TROUGH)
-        self.scale_g, self.green_value, self.green_name = self._channel_row("Зелено", self.off_g, "#8dce78", GREEN_TROUGH)
-        self.scale_b, self.blue_value, self.blue_name = self._channel_row("Синьо", self.off_b, "#7eb0e8", BLUE_TROUGH)
-        foot = tk.Frame(self.hidden, bg="#141712")
-        foot.pack(fill="x", padx=12, pady=(4, 10))
-        self.reset_btn = self._button(foot, "Нулирай", self.on_reset_offsets)
-        self.reset_btn.pack(side="left")
-        self.channel_hint = tk.Label(
-            foot,
-            text="Бутон Канали или F2",
-            bg="#141712",
-            fg=MUTED,
-            font=("Segoe UI", 8),
+        self.scale_g, self.green_value, self.green_name = self._channel_row(
+            "Зелено", self.off_g, "#8dce78", GREEN_TROUGH
         )
-        self.channel_hint.pack(side="right")
-        self.hidden.grid_remove()
+        self.scale_b, self.blue_value, self.blue_name = self._channel_row(
+            "Синьо", self.off_b, "#7eb0e8", BLUE_TROUGH
+        )
+        self.reset_btn = self._button(panel, "Нулирай", self.on_reset_offsets)
+        self.reset_btn.pack(anchor="w", pady=(8, 0))
 
-        status = tk.Frame(self.root, bg=BG)
-        status.grid(row=10, column=0, sticky="ew", padx=18, pady=(8, 14))
-        self.detail = tk.Label(status, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), anchor="w")
-        self.detail.pack(side="left", fill="x", expand=True)
-        self.message = tk.Label(status, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), anchor="e")
-        self.message.pack(side="right")
+        self.fx_panel = tk.Frame(side, bg=SIDE)
+        fx = self.fx_panel
+        presets = tk.Frame(fx, bg=SIDE)
+        presets.pack(fill="x", pady=(0, 6))
+        self.preset_btns = []
+        for index, (key, _bg, _en) in enumerate(FX_PRESETS):
+            presets.columnconfigure(index, weight=1, uniform="preset")
+            button = self._button(presets, "", lambda name=key: self.on_preset(name))
+            button.configure(padx=4)
+            button.grid(row=0, column=index, sticky="ew", padx=(0 if index == 0 else 3, 0))
+            self.preset_btns.append(button)
+        mode_row = tk.Frame(fx, bg=SIDE)
+        mode_row.pack(fill="x", pady=(0, 6))
+        mode_row.columnconfigure(0, weight=1, uniform="mode")
+        mode_row.columnconfigure(1, weight=1, uniform="mode")
+        self.fx_menu_btn, self.fx_menu = self._menu_button(mode_row)
+        self.fx_menu_btn.grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        self.fx_white = tk.BooleanVar(value=True)
+        self.fx_white_btn = self._button(mode_row, "", self.on_fx_white)
+        self.fx_white_btn.grid(row=0, column=1, sticky="ew", padx=(3, 0))
+        lock_row = tk.Frame(fx, bg=SIDE)
+        lock_row.pack(fill="x", pady=(0, 10))
+        lock_row.columnconfigure(0, weight=1, uniform="lock")
+        lock_row.columnconfigure(1, weight=1, uniform="lock")
+        self.fx_lock = tk.BooleanVar(value=False)
+        self.fx_lock_btn = self._button(lock_row, "", self.on_fx_lock)
+        self.fx_lock_btn.grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        self.fx_freeze_btn = self._button(lock_row, "", self.on_freeze)
+        self.fx_freeze_btn.grid(row=0, column=1, sticky="ew", padx=(3, 0))
 
-        self.root.bind("<F2>", self.toggle_hidden)
-        self.root.bind("<Escape>", self.on_escape)
-        self.root.bind("<space>", self.on_space)
-        self.root.bind("<Left>", lambda e: self.nudge_delay(-1))
-        self.root.bind("<Right>", lambda e: self.nudge_delay(1))
-        self.refresh_glow_button()
-        self._ready = True
-        self.update_labels()
+        grid = tk.Frame(fx, bg=SIDE)
+        grid.pack(fill="x")
+        grid.columnconfigure(1, weight=1)
+        defaults = IirSettings()
+        self.fx_vars: dict[str, tk.DoubleVar] = {}
+        self.fx_values: dict[str, tk.Label] = {}
+        self.fx_names: dict[str, tk.Label] = {}
+        for row, (key, bg_name, _en, low, high, step) in enumerate(FX_SLIDERS):
+            name = tk.Label(grid, text=bg_name, bg=SIDE, fg=MUTED, font=("Segoe UI", 9), width=15, anchor="w")
+            name.grid(row=row, column=0, sticky="w", pady=2)
+            var = tk.DoubleVar(value=float(getattr(defaults, key)))
+            scale = self._scale(grid, var, low, high, self.on_setting, TROUGH, resolution=step)
+            scale.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
+            value = tk.Label(grid, text="", bg=SIDE, fg=TEXT, font=("Segoe UI", 9), width=7, anchor="e")
+            value.grid(row=row, column=2, sticky="e", pady=2)
+            self.fx_vars[key] = var
+            self.fx_values[key] = value
+            self.fx_names[key] = name
+        self.fx_reset_btn = self._button(fx, "Нулирай", self.on_fx_defaults)
+        self.fx_reset_btn.pack(anchor="w", pady=(10, 0))
+        self.refresh_fx_controls()
+
+    def fx_value_text(self, key: str, value: float) -> str:
+        if key == "memory":
+            return f"{value:.1f} {self.tr('сек', 'sec')}"
+        if key == "a_fast":
+            return f"a {value:.2f}"
+        if key == "gain":
+            return f"×{value:.1f}"
+        if key == "thr":
+            return f"{value:.1f}"
+        if key == "blur":
+            return self.tr("без", "none") if value < 0.2 else f"{value:.1f}"
+        if key == "glow_sigma":
+            return f"{value:.0f}"
+        if key == "refresh_sec":
+            return self.tr("никога", "never") if value < 0.5 else f"{value:.0f} {self.tr('сек', 'sec')}"
+        return f"{value:.2f}"
+
+    def fx_from_vars(self) -> IirSettings:
+        values = {key: float(var.get()) for key, var in self.fx_vars.items()}
+        return IirSettings(
+            enabled=self.fx_on,
+            mode=self.fx_mode,
+            white=bool(self.fx_white.get()),
+            lock_exposure=bool(self.fx_lock.get()),
+            **values,
+        )
+
+    def load_fx(self, fx: IirSettings) -> None:
+        self.fx_mode = fx.mode
+        self.fx_white.set(fx.white)
+        self.fx_lock.set(fx.lock_exposure)
+        for key, var in self.fx_vars.items():
+            var.set(float(getattr(fx, key)))
+
+    def set_effects(self, on: bool) -> None:
+        if on == self.fx_on:
+            return
+        self.fx_on = on
+        if on:
+            self.delay_panel.pack_forget()
+            self.fx_panel.pack(fill="both", expand=True, padx=12)
+            self.fx_reset += 1
+        else:
+            self.fx_panel.pack_forget()
+            self.delay_panel.pack(fill="both", expand=True, padx=12)
+        self.refresh_fx_controls()
+        self.push_settings()
+
+    def on_preset(self, name: str) -> None:
+        self.load_fx(apply_preset(self.fx_from_vars(), name))
+        self.fx_reset += 1
+        if not self.fx_on:
+            self.set_effects(True)
+            return
+        self.refresh_fx_controls()
+        self.push_settings()
+
+    def on_fx_mode(self, key: str) -> None:
+        self.fx_mode = key
+        self.refresh_fx_controls()
+        self.push_settings()
+
+    def on_fx_white(self) -> None:
+        self.fx_white.set(not self.fx_white.get())
+        self.refresh_fx_controls()
+        self.push_settings()
+
+    def on_fx_lock(self) -> None:
+        self.fx_lock.set(not self.fx_lock.get())
+        self.refresh_fx_controls()
+        self.push_settings()
+
+    def on_fx_defaults(self) -> None:
+        self.load_fx(IirSettings(enabled=True))
+        self.fx_reset += 1
+        self.refresh_fx_controls()
+        self.push_settings()
+
+    def on_freeze(self) -> None:
+        self.iir.freeze_now = True
+        self.wake.set()
+
+    def refresh_fx_controls(self) -> None:
+        if self.fx_on:
+            self._paint(self.delay_mode_btn, RAISED, TEXT, self.tr("Изместване", "Delay"), True)
+            self._paint(self.fx_mode_btn, ACCENT, DARK, self.tr("Ефекти", "Effects"), True)
+        else:
+            self._paint(self.delay_mode_btn, ACCENT, DARK, self.tr("Изместване", "Delay"), True)
+            self._paint(self.fx_mode_btn, RAISED, TEXT, self.tr("Ефекти", "Effects"), True)
+        for button, (_key, bg_name, en_name) in zip(self.preset_btns, FX_PRESETS):
+            self._paint(button, RAISED, TEXT, self.tr(bg_name, en_name), True)
+        self.fx_menu.delete(0, "end")
+        for key, bg_name, en_name in IIR_MODES:
+            self.fx_menu.add_command(
+                label=self.tr(bg_name, en_name), command=lambda value=key: self.on_fx_mode(value)
+            )
+        label = next((self.tr(b, e) for k, b, e in IIR_MODES if k == self.fx_mode), self.fx_mode)
+        self.fx_menu_btn.configure(text=f"{label}  ▾")
+        if self.fx_white.get():
+            self._paint(self.fx_white_btn, WARM, DARK, self.tr("Бяло", "White"), True)
+        else:
+            self._paint(self.fx_white_btn, RAISED, TEXT, self.tr("По канали", "Per channel"), True)
+        if self.fx_lock.get():
+            self._paint(self.fx_lock_btn, WARM, DARK, self.tr("AE заключен", "AE locked"), True)
+        else:
+            self._paint(self.fx_lock_btn, RAISED, TEXT, self.tr("Заключи AE", "Lock AE"), True)
+        self._paint(
+            self.fx_freeze_btn, RAISED, TEXT, self.tr("Замрази сега", "Freeze now"), self.fx_mode == "frozen"
+        )
+        self._paint(self.fx_reset_btn, RAISED, TEXT, self.tr("Нулирай", "Reset"), True)
+        for key, bg_name, en_name, *_rest in FX_SLIDERS:
+            self.fx_names[key].configure(text=self.tr(bg_name, en_name))
+        self.refresh_fx_values()
+
+    def refresh_fx_values(self) -> None:
+        for key, var in self.fx_vars.items():
+            self.fx_values[key].configure(text=self.fx_value_text(key, float(var.get())))
+
+    def render_current(self, settings: Settings) -> np.ndarray:
+        if settings.fx.enabled and self.fx_reset_seen != self.fx_reset:
+            self.fx_reset_seen = self.fx_reset
+            self.iir.reset()
+        return render(self.buffer, settings, self.iir, self.current_fps())
 
     def _caption(self, parent: tk.Misc, text: str) -> tk.Label:
         return tk.Label(
@@ -556,7 +793,7 @@ class MotionApp:
         )
         return button
 
-    def _scale(self, parent, variable, start, end, command, trough) -> tk.Scale:
+    def _scale(self, parent, variable, start, end, command, trough, resolution=1) -> tk.Scale:
         return tk.Scale(
             parent,
             from_=start,
@@ -564,7 +801,7 @@ class MotionApp:
             orient="horizontal",
             showvalue=False,
             variable=variable,
-            resolution=1,
+            resolution=resolution,
             command=command if command is not None else None,
             bg=parent["bg"],
             fg=TEXT,
@@ -580,24 +817,14 @@ class MotionApp:
         )
 
     def _channel_row(self, name: str, variable: tk.IntVar, color: str, trough: str):
-        row = tk.Frame(self.hidden, bg="#141712")
-        row.pack(fill="x", padx=12, pady=3)
-        name_label = tk.Label(
-            row,
-            text=name,
-            bg="#141712",
-            fg=color,
-            font=("Segoe UI", 10),
-            width=12,
-            anchor="w",
-        )
+        row = tk.Frame(self.delay_panel, bg=SIDE)
+        row.pack(fill="x", pady=2)
+        name_label = tk.Label(row, text=name, bg=SIDE, fg=color, font=("Segoe UI", 10), width=8, anchor="w")
         name_label.pack(side="left")
-        scale = self._scale(row, variable, -30, 30, self.on_setting, trough)
-        scale.pack(side="left", fill="x", expand=True, padx=8)
-        value = tk.Label(
-            row, text="", bg="#141712", fg=TEXT, font=("Segoe UI", 9), width=26, anchor="e"
-        )
+        value = tk.Label(row, text="", bg=SIDE, fg=TEXT, font=("Segoe UI", 9), width=10, anchor="e")
         value.pack(side="right")
+        scale = self._scale(row, variable, -30, 30, self.on_setting, trough)
+        scale.pack(side="left", fill="x", expand=True, padx=6)
         return scale, value, name_label
 
     def snapshot(self) -> dict:
@@ -628,6 +855,7 @@ class MotionApp:
             glow=bool(self.glow_var.get()),
             swap=swap,
             span=int(self.delay_max),
+            fx=self.fx_from_vars(),
         )
         with self.settings_lock:
             self.settings = settings
@@ -659,9 +887,11 @@ class MotionApp:
         ):
             extra = int(offset.get())
             total = max(0, min(span * 2, delay + extra))
-            label.configure(text=f"{extra:+d}    {self.tr('общо', 'total')} {total} {self.tr('к', 'f')}")
+            label.configure(text=f"{extra:+d}  →  {total} {self.tr('к', 'f')}")
         active = any(int(var.get()) != 0 for var in (self.off_r, self.off_g, self.off_b))
         self.rgb_flag.configure(text="RGB" if active else "")
+        if hasattr(self, "fx_values"):
+            self.refresh_fx_values()
 
     def refresh_glow_button(self) -> None:
         if self.glow_var.get():
@@ -774,18 +1004,6 @@ class MotionApp:
             self.send(("seek", int(self.seek_var.get())))
 
     def toggle_hidden(self, _event=None):
-        self.hidden_open = not self.hidden_open
-        if self.hidden_open:
-            self.hidden.grid()
-        else:
-            self.hidden.grid_remove()
-        self.root.update_idletasks()
-        if self.hidden_open:
-            needed = self.root.winfo_reqheight()
-            if needed > self.root.winfo_height():
-                height = min(needed + 8, self.root.winfo_screenheight() - 48)
-                self.root.geometry(f"{max(self.root.winfo_width(), 900)}x{height}")
-        self.refresh_channel_button()
         return "break"
 
     def tr(self, bg: str, en: str) -> str:
@@ -845,12 +1063,7 @@ class MotionApp:
         self.blur_caption.configure(text=self.tr("Блур за детайл", "Detail blur"))
         self.colors_caption.configure(text=self.tr("Цветове", "Colors"))
         self.hidden_title.configure(text=self.tr("Канално време", "Channel time"))
-        self.hidden_hint.configure(
-            text=self.tr("добавя се към основното изместване", "added to the main delay")
-        )
-        self.close_btn.configure(text=self.tr("Затвори", "Close"))
         self.reset_btn.configure(text=self.tr("Нулирай", "Reset"))
-        self.channel_hint.configure(text=self.tr("Бутон Канали или F2", "Channels button or F2"))
         self.cancel_btn.configure(text=self.tr("Отказ", "Cancel"))
         self.red_name.configure(text=self.tr("Червено", "Red"))
         self.green_name.configure(text=self.tr("Зелено", "Green"))
@@ -860,19 +1073,8 @@ class MotionApp:
         self.apply_chrome(self.snapshot())
         self.update_labels()
         self.refresh_glow_button()
-        self.refresh_channel_button()
+        self.refresh_fx_controls()
         return "break"
-
-    def refresh_channel_button(self) -> None:
-        if self.hidden_open:
-            self._paint(self.channel_btn, ACCENT, DARK, self.tr("Канали", "Channels"), True)
-        else:
-            self._paint(self.channel_btn, RAISED, TEXT, self.tr("Канали", "Channels"), True)
-
-    def on_escape(self, _event=None):
-        if self.hidden_open:
-            self.toggle_hidden()
-            return "break"
 
     def on_space(self, _event=None):
         self.on_toggle()
@@ -1066,7 +1268,7 @@ class MotionApp:
             if self.play_mode == "file" and not self.playing:
                 if self.buffer and generation != self.rendered_gen:
                     self.rendered_gen = generation
-                    self.publish_frame(render_frame(self.buffer, settings))
+                    self.publish_frame(self.render_current(settings))
                 self.wake.wait(0.05)
                 self.wake.clear()
                 continue
@@ -1146,6 +1348,8 @@ class MotionApp:
         self.demo_static = None
         self.fps_ema = None
         self.last_frame_t = None
+        self.iir.reset()
+        self.ae_locked = False
 
     def open_file(self, path: str) -> None:
         self.close_record(announce=False)
@@ -1274,7 +1478,13 @@ class MotionApp:
         if not self.buffer:
             return
         self.rendered_gen = generation
-        self.finish_frame(render_frame(self.buffer, settings))
+        if settings.fx.enabled:
+            self.iir.reset()
+            self.fx_reset_seen = self.fx_reset
+            fps = self.current_fps()
+            for past in list(self.buffer)[:-1]:
+                self.iir.render(past, settings.fx, fps)
+        self.finish_frame(self.render_current(settings))
 
     def run_export(self, path: str) -> None:
         if self.play_mode != "file" or not self.file_path:
@@ -1418,7 +1628,7 @@ class MotionApp:
         self.frame_index += 1
         self.src_w, self.src_h = frame.shape[1], frame.shape[0]
         self.rendered_gen = generation
-        self.finish_frame(render_frame(self.buffer, settings))
+        self.finish_frame(self.render_current(settings))
 
     def make_demo_frame(self) -> np.ndarray:
         assert self.demo_static is not None
@@ -1453,12 +1663,23 @@ class MotionApp:
         self.read_fails = 0
         if self.play_mode == "live":
             self.note_time()
+            self.apply_exposure(settings)
         raw = normalize(frame)
         self.src_h, self.src_w = raw.shape[:2]
         self.buffer.append(downscale(raw, 1280, 720))
         self.frame_index += 1
         self.rendered_gen = generation
-        self.finish_frame(render_frame(self.buffer, settings))
+        self.finish_frame(self.render_current(settings))
+
+    def apply_exposure(self, settings: Settings) -> None:
+        want = bool(settings.fx.enabled and settings.fx.lock_exposure)
+        if want == self.ae_locked or self.cap is None:
+            return
+        self.ae_locked = want
+        try:
+            self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25 if want else 0.75)
+        except cv2.error:
+            pass
 
     def finish_frame(self, frame: np.ndarray) -> None:
         self.publish_frame(frame)
@@ -1563,6 +1784,44 @@ def run_self_test() -> int:
         check.release()
         if not ok or count < 10:
             print("self-test: export unreadable", count, ok)
+            return 1
+        for name in ("insects", "grass", "vapor", "moon"):
+            app.on_preset(name)
+            app.root.update()
+        if not app.fx_on or not app.fx_panel.winfo_manager() or app.delay_panel.winfo_manager():
+            print("self-test: effects panel did not switch")
+            return 1
+        app.on_fx_defaults()
+        if app.fx_from_vars() != IirSettings(enabled=True):
+            print("self-test: effects reset failed", app.fx_from_vars())
+            return 1
+        app.on_fx_mode("glow")
+        app.toggle_language()
+        app.root.update()
+        app.toggle_language()
+        settings, _gen = app.read_settings()
+        if not settings.fx.enabled or settings.fx.mode != "glow":
+            print("self-test: effects settings not pushed", settings.fx)
+            return 1
+        app.publish_state(message="")
+        app.send(("export", exported))
+        deadline = time.perf_counter() + 20.0
+        while time.perf_counter() < deadline:
+            app.root.update()
+            message = app.snapshot()["message"]
+            if message.startswith("Готово"):
+                break
+            if message.startswith("Грешка"):
+                print("self-test: effects", message)
+                return 1
+            time.sleep(0.02)
+        else:
+            print("self-test: effects export timeout")
+            return 1
+        app.set_effects(False)
+        app.root.update()
+        if app.fx_panel.winfo_manager() or not app.delay_panel.winfo_manager():
+            print("self-test: delay mode did not come back")
             return 1
         still = np.full((12, 12, 3), 80, np.uint8)
         gray = render_frame(deque([still, still.copy()]), Settings())
