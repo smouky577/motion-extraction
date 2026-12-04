@@ -444,6 +444,10 @@ private fun MotionScreen() {
                     pushFx(next, reset = true)
                 },
                 onFreeze = { runtime.freezeReference() },
+                onReset = {
+                    preset = null
+                    pushFx(IirSettings(enabled = true), reset = true)
+                },
             )
         }
         if (!fx.enabled) Row(
@@ -521,6 +525,7 @@ private fun EffectsPanel(
     preset: String?,
     onPreset: (String, IirSettings) -> Unit,
     onFreeze: () -> Unit,
+    onReset: () -> Unit,
 ) {
     val modeLabel = iirLabel(fx.mode)
     Column(
@@ -613,6 +618,7 @@ private fun EffectsPanel(
         LabeledSlider(tr("Мащаб", "Scale"), fx.scale, 0.25f..1f, 0, "%.2f".format(fx.scale)) {
             onChange(fx.copy(scale = it.coerceIn(0.25f, 1f)))
         }
+        ActionButton(tr("Нулирай", "Reset"), Panel, Color.White, true, Modifier.fillMaxWidth()) { onReset() }
     }
 }
 
