@@ -4,6 +4,10 @@
 
 Има версия за телефон и версия за Windows.
 
+## Ново във версия 1.24
+
+- Телефон: бутон **Нулирай** най-долу в **Ефекти**. Връща настройките по подразбиране и маха жълтото от избрания пресет. Както на Windows.
+
 ## Ново във версия 1.23
 
 - Windows версията вече е един файл `.exe`. Не трябва Python, не се инсталира нищо.
@@ -18,13 +22,13 @@
 
 ## Телефон
 
-Свали **Motion-Extraction-1.23.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
+Свали **Motion-Extraction-1.24.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
 
 Кодът за телефона е в папката `android`.
 
 ## Windows
 
-Свали **Motion-Extraction-1.23.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
+Свали **Motion-Extraction-1.24.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
 
 Първото пускане отнема няколко секунди. Ако Windows покаже „Windows protected your PC“, натисни **More info** и после **Run anyway**. Това се случва, защото файлът не е подписан.
 
@@ -56,6 +60,10 @@ Motion extraction for a clip or a live camera. The frame is inverted, made half 
 
 There is a phone app and a Windows app.
 
+## New in version 1.24
+
+- Phone: a **Reset** button at the bottom of **Effects**. It brings back the default settings and clears the yellow from the chosen preset. The same as on Windows.
+
 ## New in version 1.23
 
 - The Windows app is now a single `.exe` file. No Python, nothing to install.
@@ -70,13 +78,13 @@ There is a phone app and a Windows app.
 
 ## Phone
 
-Download **Motion-Extraction-1.23.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
+Download **Motion-Extraction-1.24.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
 
 The phone source is in the `android` folder.
 
 ## Windows
 
-Download **Motion-Extraction-1.23.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
+Download **Motion-Extraction-1.24.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
 
 The first start takes a few seconds. If Windows shows "Windows protected your PC", click **More info** and then **Run anyway**. This happens because the file is not signed.
 
