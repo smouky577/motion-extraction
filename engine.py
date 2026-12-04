@@ -145,17 +145,32 @@ def _frame_at(history: Sequence[np.ndarray], delay: int) -> np.ndarray:
 
 
 def apply_glow(frame: np.ndarray) -> np.ndarray:
-    """Bloom around pixels that are not the canceled gray."""
-    base = frame.astype(np.float32)
-    delta = base - 127.0
-    energy = np.mean(np.abs(delta), axis=2).astype(np.float32)
-    sigma = max(3.0, frame.shape[1] / 110.0)
-    halo = cv2.GaussianBlur(energy, (0, 0), sigmaX=sigma, sigmaY=sigma)[..., None]
-    tint = cv2.GaussianBlur(delta, (0, 0), sigmaX=sigma * 0.75, sigmaY=sigma * 0.75)
+    """Bloom around pixels that are not the canceled gray.
+
+    The halo is smooth, so it is worked out on a smaller copy and scaled
+    back up. This keeps the look and is several times faster.
+    """
+    height, width = frame.shape[:2]
+    sigma = max(3.0, width / 110.0)
+    step = max(1, int(sigma / 3.0))
+    small_w, small_h = max(1, width // step), max(1, height // step)
+    small = cv2.resize(frame, (small_w, small_h), interpolation=cv2.INTER_AREA)
+    delta = small.astype(np.float32) - 127.0
+    energy = cv2.absdiff(frame, (127, 127, 127, 0))
+    energy = cv2.resize(energy, (small_w, small_h), interpolation=cv2.INTER_AREA)
+    energy = energy.astype(np.float32).mean(axis=2)
+    s = sigma / step
+    halo = cv2.GaussianBlur(energy, (0, 0), sigmaX=s, sigmaY=s)
+    tint = cv2.GaussianBlur(delta, (0, 0), sigmaX=s * 0.75, sigmaY=s * 0.75)
     gain = np.clip(halo / 12.0, 0.0, 3.0)
     core = np.clip(halo / 36.0, 0.0, 0.85)
-    out = base + delta * core + tint * gain * 1.25
-    return np.clip(out, 0, 255).astype(np.uint8)
+    # out = frame + (frame - 127) * core + tint * gain * 1.25
+    scale = cv2.merge([core + 1.0] * 3)
+    shift = tint * (gain * 1.25)[..., None] - 127.0 * core[..., None]
+    scale = cv2.resize(scale, (width, height), interpolation=cv2.INTER_LINEAR)
+    shift = cv2.resize(shift, (width, height), interpolation=cv2.INTER_LINEAR)
+    out = cv2.multiply(frame, scale, dtype=cv2.CV_32F)
+    return cv2.add(out, shift, dtype=cv2.CV_8U)
 
 
 def swap_channels(frame: np.ndarray, name: str) -> np.ndarray:

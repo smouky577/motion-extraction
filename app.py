@@ -229,6 +229,13 @@ class MotionApp:
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.title("Motion Extraction")
+        try:
+            from make_icon import draw_icon
+
+            self.window_icon = ImageTk.PhotoImage(draw_icon(64))
+            self.root.iconphoto(True, self.window_icon)
+        except Exception:
+            pass
         self.root.configure(bg=BG)
         self.root.minsize(1000, 640)
         try:
@@ -300,6 +307,7 @@ class MotionApp:
         self.english = False
         self.iir = IirMotion()
         self.fx_on = False
+        self.fx_preset: str | None = None
         self.fx_mode = "abs"
         self.fx_reset = 0
         self.fx_reset_seen = 0
@@ -517,7 +525,7 @@ class MotionApp:
         switch.columnconfigure(1, weight=1, uniform="switch")
         self.delay_mode_btn = self._button(switch, "Изместване", lambda: self.set_effects(False))
         self.delay_mode_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self.fx_mode_btn = self._button(switch, "Ефекти", lambda: self.set_effects(True))
+        self.fx_mode_btn = self._button(switch, "Ефекти", lambda: self.set_effects(not self.fx_on))
         self.fx_mode_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         self.delay_panel = tk.Frame(side, bg=SIDE)
@@ -686,6 +694,7 @@ class MotionApp:
 
     def on_preset(self, name: str) -> None:
         self.load_fx(apply_preset(self.fx_from_vars(), name))
+        self.fx_preset = name
         self.fx_reset += 1
         if not self.fx_on:
             self.set_effects(True)
@@ -710,6 +719,7 @@ class MotionApp:
 
     def on_fx_defaults(self) -> None:
         self.load_fx(IirSettings(enabled=True))
+        self.fx_preset = None
         self.fx_reset += 1
         self.refresh_fx_controls()
         self.push_settings()
@@ -725,8 +735,9 @@ class MotionApp:
         else:
             self._paint(self.delay_mode_btn, ACCENT, DARK, self.tr("Изместване", "Delay"), True)
             self._paint(self.fx_mode_btn, RAISED, TEXT, self.tr("Ефекти", "Effects"), True)
-        for button, (_key, bg_name, en_name) in zip(self.preset_btns, FX_PRESETS):
-            self._paint(button, RAISED, TEXT, self.tr(bg_name, en_name), True)
+        for button, (key, bg_name, en_name) in zip(self.preset_btns, FX_PRESETS):
+            fg = ACCENT if key == self.fx_preset else TEXT
+            self._paint(button, RAISED, fg, self.tr(bg_name, en_name), True)
         self.fx_menu.delete(0, "end")
         for key, bg_name, en_name in IIR_MODES:
             self.fx_menu.add_command(
@@ -1111,20 +1122,14 @@ class MotionApp:
         self.chrome_key = key
         self.play_mode_ui = mode
 
-        if mode == "live":
-            self._paint(self.camera_btn, ACCENT, DARK, self.tr("Спри камерата", "Stop camera"), True)
-        else:
-            self._paint(self.camera_btn, RAISED, TEXT, self.tr("Камера", "Camera"), not exporting)
-        if mode == "demo":
-            self._paint(self.demo_btn, ACCENT, DARK, self.tr("Спри демото", "Stop demo"), True)
-        else:
-            self._paint(self.demo_btn, RAISED, TEXT, self.tr("Демо", "Demo"), not exporting)
+        def lit(on: bool) -> tuple[str, str]:
+            return (ACCENT, DARK) if on else (RAISED, TEXT)
 
-        self._paint(self.open_btn, ACCENT, DARK, self.tr("Отвори клип", "Open clip"), not exporting)
-        if mode == "file" and playing:
-            self._paint(self.play_btn, RAISED, TEXT, self.tr("Пауза", "Pause"), True)
-        else:
-            self._paint(self.play_btn, RAISED, TEXT, self.tr("Пусни", "Play"), mode == "file" and not exporting)
+        self._paint(self.camera_btn, *lit(mode == "live"), self.tr("Камера", "Camera"), not exporting)
+        self._paint(self.demo_btn, *lit(mode == "demo"), self.tr("Демо", "Demo"), not exporting)
+        self._paint(self.open_btn, *lit(mode == "idle"), self.tr("Отвори клип", "Open clip"), not exporting)
+        play_text = self.tr("Пауза", "Pause") if mode == "file" and playing else self.tr("Пусни", "Play")
+        self._paint(self.play_btn, *lit(mode == "file"), play_text, mode == "file" and not exporting)
         self._paint(self.export_btn, RAISED, TEXT, self.tr("Експорт", "Export"), mode == "file" and not exporting and not recording)
         if recording:
             self._paint(self.record_btn, RED, TEXT, self.tr("Спри записа", "Stop rec"), True)

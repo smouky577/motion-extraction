@@ -1,6 +1,8 @@
 package com.motionextraction.app
 
 import android.Manifest
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +54,12 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -123,6 +132,7 @@ private fun MotionScreen() {
     }
     var fx by remember { mutableStateOf(IirSettings()) }
     var modeOpen by remember { mutableStateOf(false) }
+    var preset by remember { mutableStateOf<String?>(null) }
     var showTripod by remember { mutableStateOf(false) }
     fun pushFx(next: IirSettings, reset: Boolean = false) {
         fx = next
@@ -169,6 +179,20 @@ private fun MotionScreen() {
         runtime.settings = MotionSettings(nextDelay, nextR, nextG, nextB, nextBlur, nextGlow, nextSwap, span)
     }
     val scroll = rememberScrollState()
+    var full by remember { mutableStateOf(false) }
+    var recordSeconds by remember { mutableIntStateOf(0) }
+    val canRecord = (runtime.mode == "live" || runtime.mode == "demo") && !runtime.exporting
+    LaunchedEffect(runtime.recording) {
+        recordSeconds = 0
+        if (runtime.recording) {
+            val start = SystemClock.elapsedRealtime()
+            while (true) {
+                recordSeconds = ((SystemClock.elapsedRealtime() - start) / 1000).toInt()
+                kotlinx.coroutines.delay(250)
+            }
+        }
+    }
+    BackHandler(enabled = full) { full = false }
     var controlsHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
 
@@ -177,7 +201,7 @@ private fun MotionScreen() {
             .fillMaxSize()
             .background(Bg),
     ) {
-        if (runtime.mode != "live") {
+        if (!full) {
             Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -235,6 +259,18 @@ private fun MotionScreen() {
                     color = Muted,
                 )
             }
+            if (frame != null) {
+                FullScreenIcon(
+                    exit = full,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .size(40.dp)
+                        .background(Color(0x55000000), RoundedCornerShape(8.dp))
+                        .clickable { full = !full }
+                        .padding(9.dp),
+                )
+            }
             if (showTripod) {
                 Text(
                     tr("Ползвай статив", "Use a tripod"),
@@ -248,7 +284,17 @@ private fun MotionScreen() {
                 )
             }
         }
-        Column(
+        if (full) {
+            ActionButton(
+                if (runtime.recording) "●  " + recordClock(recordSeconds) + "   " + tr("Спри записа", "Stop rec") else tr("Запис", "Record"),
+                if (runtime.recording) Record else Panel,
+                Color.White,
+                canRecord,
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) { runtime.toggleRecord() }
+        } else Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
@@ -280,9 +326,15 @@ private fun MotionScreen() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton(tr("Отвори", "Open"), Accent, Ink, runtime.exporting.not(), Modifier.weight(1f)) { openVideo.launch("video/*") }
                 ActionButton(
-                    if (runtime.mode == "live") tr("Спри", "Stop") else tr("Камера", "Camera"),
+                    tr("Отвори", "Open"),
+                    if (runtime.mode == "idle") Accent else Panel,
+                    if (runtime.mode == "idle") Ink else Color.White,
+                    runtime.exporting.not(),
+                    Modifier.weight(1f),
+                ) { openVideo.launch("video/*") }
+                ActionButton(
+                    tr("Камера", "Camera"),
                     if (runtime.mode == "live") Accent else Panel,
                     if (runtime.mode == "live") Ink else Color.White,
                     !runtime.exporting,
@@ -300,20 +352,18 @@ private fun MotionScreen() {
                     }
                 }
                 ActionButton(
-                    if (runtime.mode == "demo") tr("Спри", "Stop") else tr("Демо", "Demo"),
-                    if (runtime.mode == "demo") Accent else Panel,
-                    if (runtime.mode == "demo") Ink else Color.White,
-                    !runtime.exporting,
+                    if (runtime.recording) tr("Спри ", "Stop ") + recordClock(recordSeconds) else tr("Запис", "Record"),
+                    if (runtime.recording) Record else Panel,
+                    Color.White,
+                    canRecord,
                     Modifier.weight(1f),
-                ) {
-                    if (runtime.mode == "demo") runtime.stop() else runtime.openDemo()
-                }
+                ) { runtime.toggleRecord() }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionButton(
                     if (runtime.playing && runtime.mode == "file") tr("Пауза", "Pause") else tr("Пусни", "Play"),
-                    Panel,
-                    Color.White,
+                    if (runtime.mode == "file") Accent else Panel,
+                    if (runtime.mode == "file") Ink else Color.White,
                     runtime.mode == "file" && !runtime.exporting,
                     Modifier.weight(1f),
                 ) { runtime.togglePlay() }
@@ -327,12 +377,14 @@ private fun MotionScreen() {
                     runtime.export()
                 }
                 ActionButton(
-                    if (runtime.recording) tr("Спри записа", "Stop rec") else tr("Запис", "Record"),
-                    if (runtime.recording) Record else Panel,
-                    Color.White,
-                    (runtime.mode == "live" || runtime.mode == "demo") && !runtime.exporting,
+                    tr("Демо", "Demo"),
+                    if (runtime.mode == "demo") Accent else Panel,
+                    if (runtime.mode == "demo") Ink else Color.White,
+                    !runtime.exporting,
                     Modifier.weight(1f),
-                ) { runtime.toggleRecord() }
+                ) {
+                    if (runtime.mode == "demo") runtime.stop() else runtime.openDemo()
+                }
             }
         }
         if (!channels && !fx.enabled) LabeledSlider(
@@ -377,7 +429,7 @@ private fun MotionScreen() {
                 Modifier.weight(1f),
             ) {
                 channels = false
-                pushFx(fx.copy(enabled = true), reset = !fx.enabled)
+                if (fx.enabled) pushFx(fx.copy(enabled = false)) else pushFx(fx.copy(enabled = true), reset = true)
             }
         }
         if (!channels && fx.enabled) {
@@ -386,7 +438,11 @@ private fun MotionScreen() {
                 modeOpen = modeOpen,
                 onModeOpen = { modeOpen = it },
                 onChange = { pushFx(it) },
-                onPreset = { pushFx(it, reset = true) },
+                preset = preset,
+                onPreset = { key, next ->
+                    preset = key
+                    pushFx(next, reset = true)
+                },
                 onFreeze = { runtime.freezeReference() },
             )
         }
@@ -462,7 +518,8 @@ private fun EffectsPanel(
     modeOpen: Boolean,
     onModeOpen: (Boolean) -> Unit,
     onChange: (IirSettings) -> Unit,
-    onPreset: (IirSettings) -> Unit,
+    preset: String?,
+    onPreset: (String, IirSettings) -> Unit,
     onFreeze: () -> Unit,
 ) {
     val modeLabel = iirLabel(fx.mode)
@@ -471,12 +528,12 @@ private fun EffectsPanel(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionButton(tr("Капки", "Drops"), Panel, Color.White, true, Modifier.weight(1f)) { onPreset(fx.insects()) }
-            ActionButton(tr("Трева", "Grass"), Panel, Color.White, true, Modifier.weight(1f)) { onPreset(fx.grass()) }
+            ActionButton(tr("Капки", "Drops"), Panel, presetColor(preset, "insects"), true, Modifier.weight(1f)) { onPreset("insects", fx.insects()) }
+            ActionButton(tr("Трева", "Grass"), Panel, presetColor(preset, "grass"), true, Modifier.weight(1f)) { onPreset("grass", fx.grass()) }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionButton(tr("Пара", "Vapor"), Panel, Color.White, true, Modifier.weight(1f)) { onPreset(fx.vapor()) }
-            ActionButton(tr("Луна", "Moon"), Panel, Color.White, true, Modifier.weight(1f)) { onPreset(fx.moon()) }
+            ActionButton(tr("Пара", "Vapor"), Panel, presetColor(preset, "vapor"), true, Modifier.weight(1f)) { onPreset("vapor", fx.vapor()) }
+            ActionButton(tr("Луна", "Moon"), Panel, presetColor(preset, "moon"), true, Modifier.weight(1f)) { onPreset("moon", fx.moon()) }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(modifier = Modifier.weight(1f)) {
@@ -639,6 +696,33 @@ private fun frameCaption(delay: Int, span: Int): String {
     val word = if (delay == 1) tr("кадър", "frame") else tr("кадъра", "frames")
     return "$delay $word   ·   ${"%.2f".format(seconds)} ${tr("сек", "sec")}"
 }
+
+@Composable
+private fun FullScreenIcon(exit: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val arm = w * 0.32f
+        val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val color = Color.White.copy(alpha = 0.85f)
+        listOf(Offset(0f, 0f), Offset(w, 0f), Offset(0f, h), Offset(w, h)).forEach { corner ->
+            val dx = if (corner.x == 0f) 1f else -1f
+            val dy = if (corner.y == 0f) 1f else -1f
+            val tip = if (exit) Offset(corner.x + dx * arm, corner.y + dy * arm) else corner
+            val out = if (exit) -1f else 1f
+            val path = Path().apply {
+                moveTo(tip.x + out * dx * arm, tip.y)
+                lineTo(tip.x, tip.y)
+                lineTo(tip.x, tip.y + out * dy * arm)
+            }
+            drawPath(path, color, style = stroke)
+        }
+    }
+}
+
+private fun presetColor(selected: String?, key: String): Color = if (selected == key) Accent else Color.White
+
+private fun recordClock(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
 
 private fun Int.signed(): String = if (this > 0) "+$this" else toString()
 

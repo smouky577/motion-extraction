@@ -4,35 +4,45 @@
 
 Има версия за телефон и версия за Windows.
 
+## Ново във версия 1.23
+
+- Windows версията вече е един файл `.exe`. Не трябва Python, не се инсталира нищо.
+- Нова икона, еднаква за телефона и за Windows.
+- **Цял екран** (телефон): натисни знака в долния десен ъгъл на картината. Горе и долу остават часът и бутоните на телефона, а най-долу е бутонът **Запис**. С триъгълника „Назад“ или със същия знак се връщаш обратно, без приложението да се затвори.
+- Докато записваш, бутонът показва времето на записа.
+- **Демо** и **Камера** светят, докато са пуснати. Второ натискане ги спира.
+- Жълтото показва какво е пуснато: **Отвори**, когато няма нищо, **Пусни/Пауза** при клип, **Камера** или **Демо**, когато те вървят.
+- **Ефекти**: второ натискане ги изключва и връща **Изместване**. Избраният пресет (Капки, Трева, Пара, Луна) е с жълт текст.
+- Телефон: бутоните **Запис** и **Демо** си смениха местата.
+- Windows: **Сияние** вече не забавя картината.
+
 ## Телефон
 
-Свали **Motion-Extraction-1.22.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
+Свали **Motion-Extraction-1.23.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
 
 Кодът за телефона е в папката `android`.
 
 ## Windows
 
-Свали **Motion-Extraction-Windows-1.22.zip** от [Releases](https://github.com/smouky577/motion-extraction/releases). Цъкни върху името на zip файла. Той се сваля цял.
+Свали **Motion-Extraction-1.23.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
 
-Не отваряй `app.py` и `engine.py` в сайта и не копирай текста в нов файл. Така файловете само се показват, не се свалят.
+Първото пускане отнема няколко секунди. Ако Windows покаже „Windows protected your PC“, натисни **More info** и после **Run anyway**. Това се случва, защото файлът не е подписан.
 
-Разархивирай zip-а. В папката има:
+### За програмисти
 
-- `Motion Extraction.bat` — пуска програмата
-- `app.py` — прозорецът
-- `engine.py` — самият ефект
-
-Кликни два пъти върху `Motion Extraction.bat`. Трите файла трябва да останат в една папка.
-
-Батникът стартира `C:\Python314\pythonw.exe` с `app.py`. В този Python вече са нужните библиотеки: OpenCV, NumPy и Pillow.
-
-Ако прозорецът не се появи, отвори папката в командния ред и пусни:
+Кодът е в `app.py` (прозорецът) и `engine.py` (ефектът). С Python, OpenCV, NumPy и Pillow се пуска с:
 
 ```bat
-C:\Python314\python.exe app.py
+python app.py
 ```
 
-Така на екрана се вижда какво липсва.
+Иконата се рисува от `make_icon.py` (същата е в телефона). Exe файлът се прави с PyInstaller:
+
+```bat
+python build_exe.py
+```
+
+Готовият файл е в папка `dist`.
 
 ### Ефекти
 
@@ -46,35 +56,45 @@ Motion extraction for a clip or a live camera. The frame is inverted, made half 
 
 There is a phone app and a Windows app.
 
+## New in version 1.23
+
+- The Windows app is now a single `.exe` file. No Python, nothing to install.
+- A new icon, the same on the phone and on Windows.
+- **Full screen** (phone): tap the sign in the bottom right corner of the picture. The phone's clock and buttons stay at the top and bottom, and the **Record** button sits at the bottom. The Back triangle or the same sign brings you back without closing the app.
+- While recording, the button shows the recording time.
+- **Demo** and **Camera** light up while they run. Tap again to stop.
+- Yellow shows what is running: **Open** when nothing is, **Play/Pause** for a clip, **Camera** or **Demo** when they run.
+- **Effects**: tap again to turn them off and go back to **Delay**. The chosen preset (Drops, Grass, Vapor, Moon) has yellow text.
+- Phone: the **Record** and **Demo** buttons swapped places.
+- Windows: **Glow** no longer slows the picture down.
+
 ## Phone
 
-Download **Motion-Extraction-1.22.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
+Download **Motion-Extraction-1.23.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
 
 The phone source is in the `android` folder.
 
 ## Windows
 
-Download **Motion-Extraction-Windows-1.22.zip** from [Releases](https://github.com/smouky577/motion-extraction/releases). Click the zip file name. The whole archive downloads.
+Download **Motion-Extraction-1.23.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
 
-Do not open `app.py` or `engine.py` on the site and do not paste them into a new file. That only shows the text.
+The first start takes a few seconds. If Windows shows "Windows protected your PC", click **More info** and then **Run anyway**. This happens because the file is not signed.
 
-Unzip the archive. The folder contains:
+### For developers
 
-- `Motion Extraction.bat` — starts the program
-- `app.py` — the window
-- `engine.py` — the effect
-
-Double-click `Motion Extraction.bat`. Keep the three files in the same folder.
-
-The batch file starts `C:\Python314\pythonw.exe` with `app.py`. That Python already has OpenCV, NumPy, and Pillow.
-
-If the window does not open, open the folder in a command prompt and run:
+The code is in `app.py` (the window) and `engine.py` (the effect). With Python, OpenCV, NumPy, and Pillow, run:
 
 ```bat
-C:\Python314\python.exe app.py
+python app.py
 ```
 
-Any missing piece is printed on screen.
+The icon is drawn by `make_icon.py` (the phone uses the same one). The exe is made with PyInstaller:
+
+```bat
+python build_exe.py
+```
+
+The finished file is in the `dist` folder.
 
 ### Effects
 
