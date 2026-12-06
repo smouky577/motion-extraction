@@ -51,6 +51,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -209,6 +213,10 @@ private fun MotionScreen() {
     }
     BackHandler(enabled = full) { full = false }
     var qrBig by remember { mutableStateOf(false) }
+    var newVersion by remember { mutableStateOf<NewVersion?>(null) }
+    LaunchedEffect(Unit) {
+        newVersion = withContext(Dispatchers.IO) { findNewVersion(context.applicationContext) }
+    }
     BackHandler(enabled = qrBig) { qrBig = false }
     val helpQr = remember(appEnglish) { helpQrBitmap(if (appEnglish) HELP_EN else HELP_BG, 4).asImageBitmap() }
     var controlsHeight by remember { mutableIntStateOf(0) }
@@ -289,6 +297,35 @@ private fun MotionScreen() {
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { qrBig = true },
                 )
+            }
+            val update = newVersion
+            if (frame == null && !qrBig && update != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.url)))
+                            } catch (_: Exception) {
+                            }
+                        },
+                ) {
+                    UpdateArrow(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color(0x55000000), RoundedCornerShape(8.dp))
+                            .padding(9.dp),
+                    )
+                    Text(
+                        update.name,
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(start = 8.dp, end = 4.dp),
+                    )
+                }
             }
             if (frame == null && qrBig) {
                 Column(
@@ -790,6 +827,23 @@ private fun FullScreenIcon(exit: Boolean, modifier: Modifier = Modifier) {
             }
             drawPath(path, color, style = stroke)
         }
+    }
+}
+
+@Composable
+private fun UpdateArrow(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val path = Path().apply {
+            moveTo(w * 0.2f, h * 0.42f)
+            lineTo(w * 0.5f, h * 0.12f)
+            lineTo(w * 0.8f, h * 0.42f)
+            moveTo(w * 0.5f, h * 0.14f)
+            lineTo(w * 0.5f, h * 0.88f)
+        }
+        drawPath(path, Color.White.copy(alpha = 0.85f), style = stroke)
     }
 }
 

@@ -373,6 +373,8 @@ def export_video(
         fps = float(capture.get(cv2.CAP_PROP_FPS) or 0)
         if fps < 1 or fps > 240:
             fps = 30.0
+        # Phone clips report odd rates (119681/500); MPEG-4 needs a small fraction.
+        fps = round(fps, 2)
         total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         span = max(2, int(settings.span))
         history: deque[np.ndarray] = deque(maxlen=span * 2 + 3)

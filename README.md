@@ -4,6 +4,13 @@
 
 Има версия за телефон и версия за Windows.
 
+## Ново във версия 1.26
+
+- Телефон: когато излезе нова версия, долу вляво на празния екран се показва стрелка с номера ѝ. Натисни я, за да отвориш страницата за изтегляне. Проверката става веднъж при отваряне. Без интернет нищо не се показва.
+- Windows: **Експорт** вече пренася звука от оригиналния клип. **Запис** е без звук.
+- Windows: същият QR код с обяснение като в телефона, долу вдясно на празната картина. Натисни го, за да се уголеми, и пак, за да се запази като снимка в `Pictures\Motion Extraction`.
+- Windows: **Експорт** вече работи и с клипове с необичаен брой кадри в секунда (например бавен запис от телефон).
+
 ## Ново във версия 1.25
 
 - Телефон: **Експорт** вече пренася звука от оригиналния клип.
@@ -30,19 +37,19 @@
 
 ## Телефон
 
-Свали **Motion-Extraction-1.25.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
+Свали **Motion-Extraction-1.26.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
 
 Кодът за телефона е в папката `android`.
 
 ## Windows
 
-Свали **Motion-Extraction-1.25.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
+Свали **Motion-Extraction-1.26.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
 
 Първото пускане отнема няколко секунди. Ако Windows покаже „Windows protected your PC“, натисни **More info** и после **Run anyway**. Това се случва, защото файлът не е подписан.
 
 ### За програмисти
 
-Кодът е в `app.py` (прозорецът) и `engine.py` (ефектът). С Python, OpenCV, NumPy и Pillow се пуска с:
+Кодът е в `app.py` (прозорецът) и `engine.py` (ефектът). С Python, OpenCV, NumPy, Pillow, segno и PyAV се пуска с:
 
 ```bat
 python app.py
@@ -67,6 +74,13 @@ python build_exe.py
 Motion extraction for a clip or a live camera. The frame is inverted, made half transparent, and delayed. Still areas turn gray. Motion stays in color.
 
 There is a phone app and a Windows app.
+
+## New in version 1.26
+
+- Phone: when a new version is out, an arrow with its number shows in the bottom left corner of the empty screen. Tap it to open the download page. The check runs once when the app opens. Without internet nothing is shown.
+- Windows: **Export** now keeps the sound of the original clip. **Record** has no sound.
+- Windows: the same help QR code as on the phone, in the bottom right corner of the empty picture. Click it to make it big, and click again to save it as a picture in `Pictures\Motion Extraction`.
+- Windows: **Export** now also works with clips that have an unusual frame rate (for example slow motion from a phone).
 
 ## New in version 1.25
 
@@ -94,19 +108,19 @@ There is a phone app and a Windows app.
 
 ## Phone
 
-Download **Motion-Extraction-1.25.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
+Download **Motion-Extraction-1.26.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
 
 The phone source is in the `android` folder.
 
 ## Windows
 
-Download **Motion-Extraction-1.25.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
+Download **Motion-Extraction-1.26.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
 
 The first start takes a few seconds. If Windows shows "Windows protected your PC", click **More info** and then **Run anyway**. This happens because the file is not signed.
 
 ### For developers
 
-The code is in `app.py` (the window) and `engine.py` (the effect). With Python, OpenCV, NumPy, and Pillow, run:
+The code is in `app.py` (the window) and `engine.py` (the effect). With Python, OpenCV, NumPy, Pillow, segno, and PyAV, run:
 
 ```bat
 python app.py

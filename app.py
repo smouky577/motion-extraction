@@ -176,6 +176,104 @@ def describe(snap: dict) -> str:
     return "Отвори клип, пусни камерата или демото"
 
 
+def remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _packets(container, stream, limit: float | None):
+    """Packets of one stream with their time in seconds; stops after [limit] seconds."""
+    for packet in container.demux(stream):
+        if packet.dts is None:
+            continue
+        when = float((packet.pts if packet.pts is not None else packet.dts) * stream.time_base)
+        if limit is not None and when > limit:
+            break
+        yield when, packet
+
+
+def _encoded_audio(container, stream, encoder, limit: float):
+    """Decodes the source sound and encodes it again (when it cannot be copied)."""
+    import av
+
+    resampler = av.AudioResampler(
+        format=encoder.codec_context.codec.audio_formats[0].name,
+        layout=encoder.codec_context.layout.name,
+        rate=encoder.codec_context.sample_rate,
+    )
+    for frame in container.decode(stream):
+        if frame.time is not None and frame.time > limit:
+            break
+        for part in resampler.resample(frame):
+            part.pts = None
+            for packet in encoder.encode(part):
+                yield float(packet.pts * packet.time_base) if packet.pts is not None else 0.0, packet
+    for part in resampler.resample(None):
+        part.pts = None
+        for packet in encoder.encode(part):
+            yield 0.0, packet
+    for packet in encoder.encode(None):
+        yield float(packet.pts * packet.time_base) if packet.pts is not None else limit, packet
+
+
+def _mux(video: str, source: str, dst: str, copy_audio: bool) -> None:
+    import heapq
+
+    import av
+
+    with av.open(video) as vin, av.open(source) as ain:
+        v_in = vin.streams.video[0]
+        a_in = ain.streams.audio[0]
+        limit = float(vin.duration / av.time_base) if vin.duration else None
+        if limit is None and v_in.duration:
+            limit = float(v_in.duration * v_in.time_base)
+        with av.open(dst, "w") as out:
+            v_out = out.add_stream_from_template(v_in)
+            if copy_audio:
+                a_out = out.add_stream_from_template(a_in)
+                audio = _packets(ain, a_in, limit)
+            else:
+                avi = os.path.splitext(dst)[1].lower() == ".avi"
+                a_out = out.add_stream("libmp3lame" if avi else "aac", rate=a_in.rate or 44100)
+                a_out.layout = "stereo" if (a_in.channels or 2) > 1 else "mono"
+                a_out.bit_rate = 192000
+                audio = _encoded_audio(ain, a_in, a_out, limit if limit is not None else 1e9)
+            streams = (
+                ((when, 0, packet) for when, packet in _packets(vin, v_in, None)),
+                ((when, 1, packet) for when, packet in audio),
+            )
+            for _when, kind, packet in heapq.merge(*streams, key=lambda item: (item[0], item[1])):
+                packet.stream = v_out if kind == 0 else a_out
+                out.mux(packet)
+
+
+def add_audio(video: str, source: str, dst: str) -> bool:
+    """Writes dst = picture from video + sound from source. False if there is no sound or it fails."""
+    try:
+        import av
+
+        with av.open(source) as probe:
+            if not probe.streams.audio:
+                return False
+            codec = probe.streams.audio[0].codec_context.name
+    except Exception:
+        return False
+    attempts = (True, False)
+    if os.path.splitext(dst)[1].lower() == ".avi" and codec not in ("mp3", "pcm_s16le"):
+        attempts = (False,)  # AVI players expect MP3 sound
+    for copy_audio in attempts:
+        try:
+            _mux(video, source, dst, copy_audio)
+        except Exception:
+            remove_quietly(dst)
+            continue
+        if os.path.isfile(dst) and os.path.getsize(dst) > 0:
+            return True
+    return False
+
+
 def show_about(root: tk.Tk) -> None:
     window = tk.Toplevel(root)
     window.title("About")
@@ -312,6 +410,13 @@ class MotionApp:
         self.fx_reset = 0
         self.fx_reset_seen = 0
         self.ae_locked = False
+        self.qr_big = False
+        self.qr_small_id = None
+        self.qr_big_id = None
+        self.qr_hint_id = None
+        self.qr_small_photo = None
+        self.qr_big_photo = None
+        self.qr_key = None
 
         self._build()
         self._place_window()
@@ -421,6 +526,7 @@ class MotionApp:
         )
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<MouseWheel>", self.on_blur_wheel)
+        self.canvas.bind("<Button-1>", self.on_canvas_click)
         self.placeholder_id = self.canvas.create_text(
             280,
             150,
@@ -473,6 +579,7 @@ class MotionApp:
         self.message.pack(side="right")
 
         self.root.bind("<space>", self.on_space)
+        self.root.bind("<Escape>", self.on_escape)
         self.root.bind("<Left>", lambda e: self.nudge_delay(-1))
         self.root.bind("<Right>", lambda e: self.nudge_delay(1))
         self.refresh_glow_button()
@@ -1087,6 +1194,13 @@ class MotionApp:
         self.refresh_fx_controls()
         return "break"
 
+    def on_escape(self, _event=None):
+        if self.qr_big:
+            self.qr_big = False
+            self.qr_key = None
+            self.draw()
+        return "break"
+
     def on_space(self, _event=None):
         self.on_toggle()
         return "break"
@@ -1172,9 +1286,9 @@ class MotionApp:
             return
         msg = snap["message"]
         color = MUTED
-        if msg.startswith("Грешка") or msg.startswith("Не"):
+        if msg.startswith(("Грешка", "Не", "Could not")):
             color = RED
-        elif msg.startswith("Готово") or msg.startswith("Запис"):
+        elif msg.startswith(("Готово", "Запис", "Запазено", "Saved")):
             color = ACCENT
         self.message.configure(text=msg, fg=color)
 
@@ -1195,11 +1309,13 @@ class MotionApp:
         height = max(1, self.canvas.winfo_height())
         if frame is None:
             self.canvas.coords(self.placeholder_id, width // 2, height // 2)
-            self.canvas.itemconfigure(self.placeholder_id, state="normal")
+            self.canvas.itemconfigure(self.placeholder_id, state="hidden" if self.qr_big else "normal")
             if self.image_id is not None:
                 self.canvas.itemconfigure(self.image_id, state="hidden")
             self.drawn_key = None
+            self.draw_qr(width, height)
             return
+        self.hide_qr()
         key = (id(frame), width, height)
         if key == self.drawn_key:
             return
@@ -1214,6 +1330,73 @@ class MotionApp:
             self.canvas.coords(self.image_id, cx, cy)
         self.canvas.itemconfigure(self.placeholder_id, state="hidden")
         self.drawn_key = key
+
+    def draw_qr(self, width: int, height: int) -> None:
+        key = (self.english, self.qr_big, width, height)
+        if key == self.qr_key:
+            return
+        self.qr_key = key
+        from help_qr import help_qr_image
+
+        if self.qr_small_id is None:
+            self.qr_small_id = self.canvas.create_image(0, 0, anchor="se")
+            self.qr_big_id = self.canvas.create_image(0, 0, anchor="center")
+            self.qr_hint_id = self.canvas.create_text(0, 0, fill=TEXT, font=("Segoe UI", 11), anchor="n")
+            for item in (self.qr_small_id, self.qr_big_id):
+                self.canvas.tag_bind(item, "<Enter>", lambda _e: self.canvas.configure(cursor="hand2"))
+                self.canvas.tag_bind(item, "<Leave>", lambda _e: self.canvas.configure(cursor=""))
+        if self.qr_big:
+            side = max(120, min(width - 24, height - 60))
+            image = help_qr_image(self.english, 1, quiet=4)
+            self.qr_big_photo = ImageTk.PhotoImage(image.resize((side, side), Image.NEAREST))
+            cy = (height - 30) // 2
+            self.canvas.itemconfigure(self.qr_big_id, image=self.qr_big_photo, state="normal")
+            self.canvas.coords(self.qr_big_id, width // 2, cy)
+            self.canvas.itemconfigure(
+                self.qr_hint_id,
+                text=self.tr("Цъкни още веднъж за снимка", "Click again to save a picture"),
+                state="normal",
+            )
+            self.canvas.coords(self.qr_hint_id, width // 2, cy + side // 2 + 8)
+            self.canvas.itemconfigure(self.qr_small_id, state="hidden")
+        else:
+            image = help_qr_image(self.english, 1, quiet=2)
+            self.qr_small_photo = ImageTk.PhotoImage(image.resize((84, 84), Image.NEAREST))
+            self.canvas.itemconfigure(self.qr_small_id, image=self.qr_small_photo, state="normal")
+            self.canvas.coords(self.qr_small_id, width - 12, height - 12)
+            self.canvas.itemconfigure(self.qr_big_id, state="hidden")
+            self.canvas.itemconfigure(self.qr_hint_id, state="hidden")
+
+    def hide_qr(self) -> None:
+        self.qr_big = False
+        self.qr_key = None
+        for item in (self.qr_small_id, self.qr_big_id, self.qr_hint_id):
+            if item is not None:
+                self.canvas.itemconfigure(item, state="hidden")
+
+    def on_canvas_click(self, event) -> None:
+        with self.frame_lock:
+            if self.last_bgr is not None:
+                return
+        hit = set(self.canvas.find_overlapping(event.x, event.y, event.x, event.y))
+        if self.qr_big:
+            if self.qr_big_id in hit:
+                self.save_qr()
+            self.qr_big = False
+        elif self.qr_small_id is not None and self.qr_small_id in hit:
+            self.qr_big = True
+        self.qr_key = None
+        self.draw()
+
+    def save_qr(self) -> None:
+        from help_qr import save_help_qr
+
+        try:
+            path = save_help_qr(self.english)
+        except Exception as exc:
+            self.publish_state(message=self.tr(f"Не можах да запазя снимката: {exc}", f"Could not save the picture: {exc}"))
+            return
+        self.publish_state(message=self.tr(f"Запазено: {path}", f"Saved: {path}"))
 
     def tick(self) -> None:
         if not self.ui_alive:
@@ -1509,28 +1692,41 @@ class MotionApp:
             fraction = (done / total) if total else 0.0
             self.publish_state(export=fraction)
 
+        root, ext = os.path.splitext(path)
+        temp = f"{root}.video-only{ext}"
         try:
             export_video(
                 source,
-                path,
+                temp,
                 settings,
                 progress=progress,
                 cancel=self.cancel_event.is_set,
             )
         except Exception as exc:
             self.publish_state(export=None, message=f"Грешка: {exc}")
+            remove_quietly(temp)
         else:
             if self.cancel_event.is_set():
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+                remove_quietly(temp)
                 self.publish_state(export=None, message="Експортът е спрян.")
             else:
-                self.publish_state(
-                    export=None,
-                    message=f"Готово: {os.path.basename(path)}  ·  без звук",
-                )
+                remove_quietly(path)
+                sound = add_audio(temp, source, path)
+                if sound:
+                    remove_quietly(temp)
+                    note = "със звук"
+                else:
+                    note = "без звук"
+                    try:
+                        os.replace(temp, path)
+                    except OSError as exc:
+                        self.publish_state(export=None, message=f"Грешка: {exc}")
+                        note = ""
+                if note:
+                    self.publish_state(
+                        export=None,
+                        message=f"Готово: {os.path.basename(path)}  ·  {note}",
+                    )
         capture = cv2.VideoCapture(source)
         if capture.isOpened():
             self.cap = capture
@@ -1571,6 +1767,7 @@ class MotionApp:
             fps = self.current_fps()
             if fps < 1 or fps > 120:
                 fps = 30.0
+            fps = round(fps, 2)
             ext = os.path.splitext(self.record_path)[1].lower()
             code = "XVID" if ext == ".avi" else "mp4v"
             writer = cv2.VideoWriter(
@@ -1725,6 +1922,74 @@ class MotionApp:
             pass
 
 
+def write_tone(path: str, codec: str, seconds: float = 1.0) -> None:
+    """Test helper: a 440 Hz tone in [path]."""
+    import av
+
+    rate = 44100
+    with av.open(path, "w") as out:
+        stream = out.add_stream(codec, rate=rate)
+        stream.layout = "mono"
+        fmt = stream.codec_context.codec.audio_formats[0].name
+        size = stream.codec_context.frame_size or 1024
+        total = int(rate * seconds)
+        for start in range(0, total, size):
+            count = min(size, total - start)
+            t = (np.arange(start, start + count) / rate).astype(np.float32)
+            wave = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+            if fmt.startswith("s16"):
+                data = (wave * 32767).astype(np.int16).reshape(1, -1)
+            else:
+                data = wave.reshape(1, -1)
+            frame = av.AudioFrame.from_ndarray(data, format=fmt, layout="mono")
+            frame.sample_rate = rate
+            for packet in stream.encode(frame):
+                out.mux(packet)
+        for packet in stream.encode(None):
+            out.mux(packet)
+
+
+def check_sound_export(video: str, folder: str) -> str:
+    """Self-test: sound is copied (AAC) or re-encoded (PCM). Returns an error text or ''."""
+    import av
+
+    cases = (("m4a", "aac", ".mp4"), ("wav", "pcm_s16le", ".mp4"), ("m4a", "aac", ".avi"))
+    for ext, codec, out_ext in cases:
+        tone = os.path.join(folder, f"motion_extract_tone.{ext}")
+        out = os.path.join(folder, f"motion_extract_voiced{out_ext}")
+        try:
+            if out_ext == ".avi":
+                avi_video = os.path.join(folder, "motion_extract_video.avi")
+                capture = cv2.VideoCapture(video)
+                writer = None
+                while True:
+                    ok, frame = capture.read()
+                    if not ok:
+                        break
+                    if writer is None:
+                        h, w = frame.shape[:2]
+                        writer = cv2.VideoWriter(avi_video, cv2.VideoWriter_fourcc(*"XVID"), 25, (w, h))
+                    writer.write(frame)
+                capture.release()
+                writer.release()
+                picture = avi_video
+            else:
+                picture = video
+            write_tone(tone, codec)
+            if not add_audio(picture, tone, out):
+                return f"add_audio failed ({codec} -> {out_ext})"
+            with av.open(out) as check:
+                if not check.streams.video or not check.streams.audio:
+                    return f"muxed file lacks audio or video ({codec} -> {out_ext})"
+                frames = sum(1 for _ in check.decode(check.streams.video[0]))
+                if frames < 10:
+                    return f"muxed video too short ({frames})"
+        finally:
+            for path in (tone, out, os.path.join(folder, "motion_extract_video.avi")):
+                remove_quietly(path)
+    return ""
+
+
 def run_self_test() -> int:
     import tempfile
 
@@ -1790,6 +2055,10 @@ def run_self_test() -> int:
         if not ok or count < 10:
             print("self-test: export unreadable", count, ok)
             return 1
+        sound_error = check_sound_export(exported, tempfile.gettempdir())
+        if sound_error:
+            print("self-test:", sound_error)
+            return 1
         for name in ("insects", "grass", "vapor", "moon"):
             app.on_preset(name)
             app.root.update()
@@ -1832,6 +2101,18 @@ def run_self_test() -> int:
         gray = render_frame(deque([still, still.copy()]), Settings())
         if not np.all(gray == 127):
             print("self-test: mix failed")
+            return 1
+        from help_qr import help_qr_image
+
+        for english in (False, True):
+            if help_qr_image(english, 1).size[0] < 100:
+                print("self-test: help QR too small")
+                return 1
+        app.draw_qr(800, 600)
+        app.qr_big = True
+        app.draw_qr(800, 600)
+        if app.qr_small_id is None or app.qr_big_photo is None:
+            print("self-test: help QR not drawn")
             return 1
         print("app self-test: ok", seen.shape, "frames", count)
         return 0

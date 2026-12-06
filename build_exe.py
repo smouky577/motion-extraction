@@ -1,6 +1,6 @@
 """Build a portable Windows exe: dist/Motion-Extraction.exe
 
-Run with the global Python (needs PyInstaller, OpenCV, NumPy, Pillow):
+Run with the global Python (needs PyInstaller, OpenCV, NumPy, Pillow, segno, av):
     C:\\Python314\\python.exe build_exe.py
 """
 
@@ -25,6 +25,9 @@ def main() -> int:
         "--noconfirm", "--clean", "--onefile", "--windowed",
         "--name", "Motion-Extraction",
         "--icon", ICON,
+        "--hidden-import", "av",
+        "--hidden-import", "segno",
+        "--hidden-import", "help_qr",
         "--distpath", os.path.join(HERE, "dist"),
         "--workpath", BUILD,
         "--specpath", BUILD,
