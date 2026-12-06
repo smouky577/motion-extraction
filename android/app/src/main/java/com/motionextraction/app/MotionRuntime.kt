@@ -1,6 +1,8 @@
 package com.motionextraction.app
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
@@ -10,6 +12,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.sin
@@ -80,6 +83,8 @@ class MotionRuntime(private val context: Context) {
     private var camera: CameraFeed? = null
     private var decoder: VideoDecoder? = null
     private var encoder: Mp4Encoder? = null
+    private var mic: MicRecorder? = null
+    private var recordStartNs = 0L
     private var nextDue = 0L
     private var fps = 30f
     private var demoIndex = 0
@@ -376,12 +381,20 @@ class MotionRuntime(private val context: Context) {
 
     private fun writeRecording(pixels: IntArray, width: Int, height: Int) {
         if (encoder == null) {
-            encoder = Mp4Encoder(context, width, height, fps).also { it.start() }
+            val withMic = modeValue == "live" &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            recordStartNs = System.nanoTime()
+            val created = Mp4Encoder(context, width, height, fps, withMic).also { it.start() }
+            encoder = created
+            if (withMic) mic = MicRecorder(created, recordStartNs).also { it.start() }
         }
-        encoder?.write(pixels)
+        encoder?.write(pixels, (System.nanoTime() - recordStartNs) / 1000)
     }
 
     private fun finishRecording(keep: Boolean) {
+        mic?.stop()
+        mic = null
         encoder?.stop(keep)
         encoder = null
         recordingValue = false
@@ -408,6 +421,8 @@ class MotionRuntime(private val context: Context) {
         System.gc()
         video.seekToStart()
         val exportHistory = MotionHistory(snapshot.span * 2 + 3)
+        val audio = AudioCopier(context, video.uri)
+        val audioFormat = audio.format
         var recorder: Mp4Encoder? = null
         var count = 0
         var pending = 0
@@ -425,8 +440,10 @@ class MotionRuntime(private val context: Context) {
                             decoded.raw.width,
                             decoded.raw.height,
                             video.fps,
+                            audioFormat != null,
                         ).also {
                             it.start()
+                            if (audioFormat != null) it.setAudioFormat(audioFormat)
                             recorder = it
                         }
                         if (origin == Long.MIN_VALUE) origin = decoded.timeUs
@@ -462,8 +479,17 @@ class MotionRuntime(private val context: Context) {
                     }
                 }
             }
-            recorder?.stop(true)
-            showMessage("Готово в Movies/Motion Extraction  ·  без звук")
+            val done = recorder
+            var withSound = false
+            if (done != null && origin != Long.MIN_VALUE) {
+                try {
+                    audio.copyTo(done, origin, origin + lastStamp + period)
+                } catch (_: Exception) {
+                }
+                withSound = done.hasAudio
+            }
+            done?.stop(true)
+            showMessage(if (withSound) "Готово в Movies/Motion Extraction" else "Готово в Movies/Motion Extraction  ·  без звук")
         } catch (error: OutOfMemoryError) {
             try {
                 recorder?.stop(false)
@@ -477,6 +503,7 @@ class MotionRuntime(private val context: Context) {
             }
             showMessage(error.message ?: "Грешка при запис")
         } finally {
+            audio.close()
             exportingValue = false
             positionValue = 0f
             onMain {

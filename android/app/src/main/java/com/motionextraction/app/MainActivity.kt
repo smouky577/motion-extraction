@@ -61,6 +61,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -156,6 +158,19 @@ private fun MotionScreen() {
     val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) runtime.openCamera()
     }
+    val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        runtime.toggleRecord()
+    }
+    val onRecord: () -> Unit = {
+        if (runtime.mode == "live" && !runtime.recording &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestMic.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            runtime.toggleRecord()
+        }
+    }
     var channels by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
     var colorsOpen by remember { mutableStateOf(false) }
@@ -193,6 +208,9 @@ private fun MotionScreen() {
         }
     }
     BackHandler(enabled = full) { full = false }
+    var qrBig by remember { mutableStateOf(false) }
+    BackHandler(enabled = qrBig) { qrBig = false }
+    val helpQr = remember(appEnglish) { helpQrBitmap(if (appEnglish) HELP_EN else HELP_BG, 4).asImageBitmap() }
     var controlsHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
 
@@ -259,6 +277,55 @@ private fun MotionScreen() {
                     color = Muted,
                 )
             }
+            if (frame == null && !qrBig) {
+                Image(
+                    bitmap = helpQr,
+                    contentDescription = tr("QR с обяснение", "Help QR"),
+                    filterQuality = FilterQuality.None,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { qrBig = true },
+                )
+            }
+            if (frame == null && qrBig) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        .clickable { qrBig = false }
+                        .padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Image(
+                        bitmap = helpQr,
+                        contentDescription = tr("QR с обяснение", "Help QR"),
+                        filterQuality = FilterQuality.None,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .aspectRatio(1f)
+                            .clickable {
+                                val ok = saveHelpQr(context, appEnglish)
+                                Toast.makeText(
+                                    context,
+                                    if (ok) tr("Запазено в Pictures/Motion Extraction", "Saved to Pictures/Motion Extraction")
+                                    else tr("Не можах да запазя снимката", "Could not save the picture"),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                qrBig = false
+                            },
+                    )
+                    Text(
+                        tr("Цъкни още веднъж за снимка", "Tap again to save a picture"),
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
             if (frame != null) {
                 FullScreenIcon(
                     exit = full,
@@ -293,7 +360,7 @@ private fun MotionScreen() {
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) { runtime.toggleRecord() }
+            ) { onRecord() }
         } else Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -357,7 +424,7 @@ private fun MotionScreen() {
                     Color.White,
                     canRecord,
                     Modifier.weight(1f),
-                ) { runtime.toggleRecord() }
+                ) { onRecord() }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionButton(

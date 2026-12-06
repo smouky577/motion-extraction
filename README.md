@@ -4,6 +4,14 @@
 
 Има версия за телефон и версия за Windows.
 
+## Ново във версия 1.25
+
+- Телефон: **Експорт** вече пренася звука от оригиналния клип.
+- Телефон: **Запис** с камерата записва и звук от микрофона. При първия запис телефонът пита за разрешение. Ако откажеш, записва без звук. Демото е без звук.
+- Телефон: записът с камерата е в реално време, с вярна скорост.
+- Телефон: малък QR код долу вдясно, когато няма картина. В него е кратко обяснение на бутоните и плъзгачите. Натисни го, за да се уголеми, и пак, за да се запази като снимка в `Pictures/Motion Extraction`. После го прочети с Google Lens или друг четец.
+- Windows: без промени, само новият номер.
+
 ## Ново във версия 1.24
 
 - Телефон: бутон **Нулирай** най-долу в **Ефекти**. Връща настройките по подразбиране и маха жълтото от избрания пресет. Както на Windows.
@@ -22,13 +30,13 @@
 
 ## Телефон
 
-Свали **Motion-Extraction-1.24.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
+Свали **Motion-Extraction-1.25.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
 
 Кодът за телефона е в папката `android`.
 
 ## Windows
 
-Свали **Motion-Extraction-1.24.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
+Свали **Motion-Extraction-1.25.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
 
 Първото пускане отнема няколко секунди. Ако Windows покаже „Windows protected your PC“, натисни **More info** и после **Run anyway**. Това се случва, защото файлът не е подписан.
 
@@ -60,6 +68,14 @@ Motion extraction for a clip or a live camera. The frame is inverted, made half 
 
 There is a phone app and a Windows app.
 
+## New in version 1.25
+
+- Phone: **Export** now keeps the sound of the original clip.
+- Phone: **Record** with the camera also records sound from the microphone. The phone asks for permission the first time. If you say no, it records without sound. The demo has no sound.
+- Phone: camera recordings run in real time, at the right speed.
+- Phone: a small QR code in the bottom right corner when there is no picture. It holds a short guide to the buttons and sliders. Tap it to make it big, and tap again to save it as a picture in `Pictures/Motion Extraction`. Then read it with Google Lens or another reader.
+- Windows: no changes, only the new number.
+
 ## New in version 1.24
 
 - Phone: a **Reset** button at the bottom of **Effects**. It brings back the default settings and clears the yellow from the chosen preset. The same as on Windows.
@@ -78,13 +94,13 @@ There is a phone app and a Windows app.
 
 ## Phone
 
-Download **Motion-Extraction-1.24.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
+Download **Motion-Extraction-1.25.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
 
 The phone source is in the `android` folder.
 
 ## Windows
 
-Download **Motion-Extraction-1.24.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
+Download **Motion-Extraction-1.25.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
 
 The first start takes a few seconds. If Windows shows "Windows protected your PC", click **More info** and then **Run anyway**. This happens because the file is not signed.
 

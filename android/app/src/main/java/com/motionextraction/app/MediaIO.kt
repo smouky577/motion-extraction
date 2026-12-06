@@ -292,7 +292,7 @@ class CameraFeed(
     }
 }
 
-class VideoDecoder(context: Context, uri: Uri) {
+class VideoDecoder(context: Context, val uri: Uri) {
     private val extractor = MediaExtractor()
     private val pfd = context.contentResolver.openFileDescriptor(uri, "r")
     private var decoder: MediaCodec? = null
@@ -460,13 +460,88 @@ sealed class Decoded {
     data object End : Decoded()
 }
 
-class Mp4Encoder(private val context: Context, private val width: Int, private val height: Int, fps: Float) {
+class Mp4Encoder(
+    private val context: Context,
+    private val width: Int,
+    private val height: Int,
+    fps: Float,
+    @Volatile private var expectAudio: Boolean = false,
+) {
     private var frameRate = fps.toInt().coerceIn(1, 480)
     private var lastPts = -1L
     private var encoder: MediaCodec? = null
     private var muxer: MediaMuxer? = null
     private var track = -1
     private var muxerStarted = false
+    private val lock = Any()
+    private var videoFormat: MediaFormat? = null
+    private var audioFormat: MediaFormat? = null
+    private var audioTrack = -1
+    private val pending = ArrayList<Triple<Boolean, ByteArray, MediaCodec.BufferInfo>>()
+    private var pendingBytes = 0L
+
+    /** True once the file has an audio track. */
+    val hasAudio: Boolean
+        get() = synchronized(lock) { audioTrack >= 0 }
+
+    fun setAudioFormat(format: MediaFormat) {
+        synchronized(lock) {
+            if (audioFormat == null && !muxerStarted) audioFormat = format
+            tryStartMuxer()
+        }
+    }
+
+    /** Audio will not come (no permission, mic error): start with video only. */
+    fun dropAudio() {
+        synchronized(lock) {
+            expectAudio = false
+            tryStartMuxer()
+        }
+    }
+
+    fun writeAudio(data: ByteBuffer, info: MediaCodec.BufferInfo) {
+        synchronized(lock) {
+            if (muxerStarted) {
+                if (audioTrack >= 0) muxer?.writeSampleData(audioTrack, data, info)
+            } else {
+                keepPending(false, data, info)
+            }
+        }
+    }
+
+    private fun keepPending(video: Boolean, data: ByteBuffer, info: MediaCodec.BufferInfo) {
+        if (pendingBytes > 64L * 1024 * 1024) return
+        val bytes = ByteArray(info.size)
+        data.position(info.offset)
+        data.get(bytes, 0, info.size)
+        val copy = MediaCodec.BufferInfo().apply { set(0, info.size, info.presentationTimeUs, info.flags) }
+        pending.add(Triple(video, bytes, copy))
+        pendingBytes += info.size
+    }
+
+    private fun tryStartMuxer() {
+        if (muxerStarted) return
+        val mux = muxer ?: return
+        val video = videoFormat ?: return
+        if (expectAudio && audioFormat == null) return
+        track = mux.addTrack(video)
+        val audio = audioFormat
+        if (audio != null) {
+            audioTrack = try {
+                mux.addTrack(audio)
+            } catch (_: Exception) {
+                -1
+            }
+        }
+        mux.start()
+        muxerStarted = true
+        for ((isVideo, bytes, info) in pending) {
+            val target = if (isVideo) track else audioTrack
+            if (target >= 0) mux.writeSampleData(target, ByteBuffer.wrap(bytes), info)
+        }
+        pending.clear()
+        pendingBytes = 0L
+    }
     private var frameIndex = 0L
     private var colorFormat = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
     private val yuv = ByteArray(width * height * 3 / 2)
@@ -557,12 +632,19 @@ class Mp4Encoder(private val context: Context, private val width: Int, private v
             codec.release()
         }
         encoder = null
-        try {
-            if (muxerStarted) muxer?.stop()
-        } catch (_: Exception) {
+        synchronized(lock) {
+            expectAudio = false
+            try {
+                tryStartMuxer()
+            } catch (_: Exception) {
+            }
+            try {
+                if (muxerStarted) muxer?.stop()
+            } catch (_: Exception) {
+            }
+            muxer?.release()
+            muxer = null
         }
-        muxer?.release()
-        muxer = null
         descriptor?.close()
         descriptor = null
         val target = uri
@@ -618,20 +700,26 @@ class Mp4Encoder(private val context: Context, private val width: Int, private v
             when {
                 index == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!end) return
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (!muxerStarted) {
-                        track = muxer!!.addTrack(codec.outputFormat)
-                        muxer!!.start()
-                        muxerStarted = true
+                    synchronized(lock) {
+                        if (videoFormat == null) videoFormat = codec.outputFormat
+                        tryStartMuxer()
                     }
                 }
                 index >= 0 -> {
                     val output = codec.getOutputBuffer(index)
-                    if (output != null && info.size > 0 && muxerStarted &&
+                    if (output != null && info.size > 0 &&
                         info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
                     ) {
                         output.position(info.offset)
                         output.limit(info.offset + info.size)
-                        muxer!!.writeSampleData(track, output, info)
+                        synchronized(lock) {
+                            if (muxerStarted) {
+                                muxer?.writeSampleData(track, output, info)
+                            } else if (videoFormat != null) {
+                                keepPending(true, output, info)
+                            }
+                            Unit
+                        }
                     }
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     codec.releaseOutputBuffer(index, false)
