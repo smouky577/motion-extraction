@@ -11,29 +11,7 @@
 - Windows: същият QR код с обяснение като в телефона, долу вдясно на празната картина. Натисни го, за да се уголеми, и пак, за да се запази като снимка в `Pictures\Motion Extraction`.
 - Windows: **Експорт** вече работи и с клипове с необичаен брой кадри в секунда (например бавен запис от телефон).
 
-## Ново във версия 1.25
-
-- Телефон: **Експорт** вече пренася звука от оригиналния клип.
-- Телефон: **Запис** с камерата записва и звук от микрофона. При първия запис телефонът пита за разрешение. Ако откажеш, записва без звук. Демото е без звук.
-- Телефон: записът с камерата е в реално време, с вярна скорост.
-- Телефон: малък QR код долу вдясно, когато няма картина. В него е кратко обяснение на бутоните и плъзгачите. Натисни го, за да се уголеми, и пак, за да се запази като снимка в `Pictures/Motion Extraction`. После го прочети с Google Lens или друг четец.
-- Windows: без промени, само новият номер.
-
-## Ново във версия 1.24
-
-- Телефон: бутон **Нулирай** най-долу в **Ефекти**. Връща настройките по подразбиране и маха жълтото от избрания пресет. Както на Windows.
-
-## Ново във версия 1.23
-
-- Windows версията вече е един файл `.exe`. Не трябва Python, не се инсталира нищо.
-- Нова икона, еднаква за телефона и за Windows.
-- **Цял екран** (телефон): натисни знака в долния десен ъгъл на картината. Горе и долу остават часът и бутоните на телефона, а най-долу е бутонът **Запис**. С триъгълника „Назад“ или със същия знак се връщаш обратно, без приложението да се затвори.
-- Докато записваш, бутонът показва времето на записа.
-- **Демо** и **Камера** светят, докато са пуснати. Второ натискане ги спира.
-- Жълтото показва какво е пуснато: **Отвори**, когато няма нищо, **Пусни/Пауза** при клип, **Камера** или **Демо**, когато те вървят.
-- **Ефекти**: второ натискане ги изключва и връща **Изместване**. Избраният пресет (Капки, Трева, Пара, Луна) е с жълт текст.
-- Телефон: бутоните **Запис** и **Демо** си смениха местата.
-- Windows: **Сияние** вече не забавя картината.
+Промените в по-старите версии са в [Releases](https://github.com/smouky577/motion-extraction/releases).
 
 ## Телефон
 
@@ -82,29 +60,7 @@ There is a phone app and a Windows app.
 - Windows: the same help QR code as on the phone, in the bottom right corner of the empty picture. Click it to make it big, and click again to save it as a picture in `Pictures\Motion Extraction`.
 - Windows: **Export** now also works with clips that have an unusual frame rate (for example slow motion from a phone).
 
-## New in version 1.25
-
-- Phone: **Export** now keeps the sound of the original clip.
-- Phone: **Record** with the camera also records sound from the microphone. The phone asks for permission the first time. If you say no, it records without sound. The demo has no sound.
-- Phone: camera recordings run in real time, at the right speed.
-- Phone: a small QR code in the bottom right corner when there is no picture. It holds a short guide to the buttons and sliders. Tap it to make it big, and tap again to save it as a picture in `Pictures/Motion Extraction`. Then read it with Google Lens or another reader.
-- Windows: no changes, only the new number.
-
-## New in version 1.24
-
-- Phone: a **Reset** button at the bottom of **Effects**. It brings back the default settings and clears the yellow from the chosen preset. The same as on Windows.
-
-## New in version 1.23
-
-- The Windows app is now a single `.exe` file. No Python, nothing to install.
-- A new icon, the same on the phone and on Windows.
-- **Full screen** (phone): tap the sign in the bottom right corner of the picture. The phone's clock and buttons stay at the top and bottom, and the **Record** button sits at the bottom. The Back triangle or the same sign brings you back without closing the app.
-- While recording, the button shows the recording time.
-- **Demo** and **Camera** light up while they run. Tap again to stop.
-- Yellow shows what is running: **Open** when nothing is, **Play/Pause** for a clip, **Camera** or **Demo** when they run.
-- **Effects**: tap again to turn them off and go back to **Delay**. The chosen preset (Drops, Grass, Vapor, Moon) has yellow text.
-- Phone: the **Record** and **Demo** buttons swapped places.
-- Windows: **Glow** no longer slows the picture down.
+Changes in older versions are in [Releases](https://github.com/smouky577/motion-extraction/releases).
 
 ## Phone
 
