@@ -38,7 +38,7 @@ fun findNewVersion(context: Context): NewVersion? = try {
     null
 }
 
-/** Compares dotted versions number by number, so 1.26 > 1.25 > 1.3 (this project's numbering). */
+/** Compares dotted versions number by number: 1.4 > 1.3, and also 1.26 > 1.3 (releases up to 1.26 used the old numbering). */
 fun isNewer(candidate: String, current: String): Boolean {
     val a = candidate.split('.').map { it.toIntOrNull() ?: 0 }
     val b = current.split('.').map { it.toIntOrNull() ?: 0 }
