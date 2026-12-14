@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -107,6 +108,8 @@ fun saveHelpQr(context: Context, english: Boolean): Boolean {
         if (Build.VERSION.SDK_INT >= 29) {
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Motion Extraction")
             put(MediaStore.Images.Media.IS_PENDING, 1)
+        } else {
+            put(MediaStore.Images.Media.DATA, legacyPath(Environment.DIRECTORY_PICTURES, "png"))
         }
     }
     val resolver = context.contentResolver

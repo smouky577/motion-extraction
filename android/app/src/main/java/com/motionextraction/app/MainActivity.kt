@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -72,6 +73,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +81,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlin.math.roundToInt
 
 private val Bg = Color(0xFF10120F)
@@ -156,6 +160,14 @@ private fun MotionScreen() {
     DisposableEffect(runtime) {
         onDispose { runtime.release() }
     }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, runtime) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) runtime.pause()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     val openVideo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) runtime.openVideo(uri)
     }
@@ -165,7 +177,33 @@ private fun MotionScreen() {
     val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         runtime.toggleRecord()
     }
-    val onRecord: () -> Unit = {
+    var afterStorage by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val requestStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val action = afterStorage
+        afterStorage = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            Toast.makeText(
+                context,
+                tr("Без разрешение не мога да запазя файла", "Cannot save the file without permission"),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    // Android 8 and 9 ask before saving to Movies and Pictures. Newer versions do not need it.
+    fun withStorage(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= 29 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            action()
+        } else {
+            afterStorage = action
+            requestStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+    val startRecord: () -> Unit = {
         if (runtime.mode == "live" && !runtime.recording &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
@@ -175,6 +213,7 @@ private fun MotionScreen() {
             runtime.toggleRecord()
         }
     }
+    val onRecord: () -> Unit = { if (runtime.recording) runtime.toggleRecord() else withStorage(startRecord) }
     var channels by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
     var colorsOpen by remember { mutableStateOf(false) }
@@ -345,14 +384,16 @@ private fun MotionScreen() {
                             .weight(1f, fill = false)
                             .aspectRatio(1f)
                             .clickable {
-                                val ok = saveHelpQr(context, appEnglish)
-                                Toast.makeText(
-                                    context,
-                                    if (ok) tr("Запазено в Pictures/Motion Extraction", "Saved to Pictures/Motion Extraction")
-                                    else tr("Не можах да запазя снимката", "Could not save the picture"),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                qrBig = false
+                                withStorage {
+                                    val ok = saveHelpQr(context, appEnglish)
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) tr("Запазено в Pictures/Motion Extraction", "Saved to Pictures/Motion Extraction")
+                                        else tr("Не можах да запазя снимката", "Could not save the picture"),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                    qrBig = false
+                                }
                             },
                     )
                     Text(
@@ -478,7 +519,7 @@ private fun MotionScreen() {
                     runtime.mode == "file" && !runtime.exporting && !runtime.recording,
                     Modifier.weight(1f),
                 ) {
-                    runtime.export()
+                    withStorage { runtime.export() }
                 }
                 ActionButton(
                     tr("Демо", "Demo"),
@@ -911,14 +952,5 @@ private fun Modifier.pullUp(by: Dp): Modifier = layout { measurable, constraints
     val lift = by.roundToPx().coerceAtMost(placeable.height)
     layout(placeable.width, placeable.height - lift) {
         placeable.place(0, -lift)
-    }
-}
-
-private fun Modifier.fullDisplayWidth(horizontalInset: Dp): Modifier = layout { measurable, constraints ->
-    val extra = horizontalInset.roundToPx()
-    val width = constraints.maxWidth + extra * 2
-    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-    layout(constraints.maxWidth, placeable.height) {
-        placeable.place(-extra, 0)
     }
 }

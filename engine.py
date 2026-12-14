@@ -191,15 +191,11 @@ def extract(
 ) -> np.ndarray:
     """Extract motion from a history whose last frame is the current one.
 
-    Until enough past frames exist, the current frame is returned unchanged.
+    Until enough past frames exist, the oldest one is used, so the original picture never shows.
     """
     if len(history) == 0:
         raise ValueError("empty history")
     current = history[-1]
-    need = max(int(delay_b), int(delay_g), int(delay_r))
-    if len(history) <= need:
-        return current.copy()
-
     if delay_b == delay_g == delay_r:
         delayed = _frame_at(history, delay_b)
         out = mix(_blur(current, blur_sigma), _blur(delayed, blur_sigma))
@@ -394,10 +390,19 @@ def export_video(
                 writer = cv2.VideoWriter(dst, cv2.VideoWriter_fourcc(*code), fps, (width, height))
                 if not writer.isOpened():
                     raise RuntimeError("Не мога да създам изходния файл.")
-            writer.write(out)
+            # Nothing has moved yet in the first frame, and file viewers use it as a cover.
+            # It gets the picture of the second one.
+            if written == 0:
+                first = out
+            elif written == 1:
+                writer.write(out)
+            if written > 0:
+                writer.write(out)
             written += 1
             if progress is not None and (written == 1 or written % 8 == 0 or written == total):
                 progress(written, total)
+        if written == 1:
+            writer.write(first)
         if progress is not None and written:
             progress(written, total or written)
     finally:
@@ -409,7 +414,9 @@ def export_video(
 
 def _self_test() -> None:
     still = np.full((8, 8, 3), 40, np.uint8)
-    assert np.array_equal(extract([still], 1, 1, 1, 0, False, "none"), still)
+    assert np.all(extract([still], 1, 1, 1, 0, False, "none") == 127)
+    white = np.full((8, 8, 3), 255, np.uint8)
+    assert np.all(extract([white * 0, white], 5, 5, 5, 0, False, "none") == 255)
 
     canceled = extract([still, still.copy()], 1, 1, 1, 0, False, "none")
     assert np.all(canceled == 127)

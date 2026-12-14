@@ -50,9 +50,8 @@ class MotionHistory(var capacity: Int = 96) {
         val delayR = (base + settings.offR).coerceIn(0, limit)
         val delayG = (base + settings.offG).coerceIn(0, limit)
         val delayB = (base + settings.offB).coerceIn(0, limit)
-        val need = maxOf(delayR, delayG, delayB)
-        if (frames.size <= need) return current.copyOf()
-
+        // At the start of a clip there is no frame that old yet: frameAt gives the oldest one,
+        // so the unprocessed picture never shows.
         val radius = if (settings.blur <= 0) 0 else (settings.blur * width / 960).coerceAtLeast(1)
         val blurredCurrent = blur(current, width, height, radius)
         val out = if (delayR == delayG && delayG == delayB) {

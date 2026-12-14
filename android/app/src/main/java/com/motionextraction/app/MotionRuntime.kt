@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,6 +87,15 @@ class MotionRuntime(private val context: Context) {
     private var mic: MicRecorder? = null
     private var recordStartNs = 0L
     private var nextDue = 0L
+    private var sound: ClipSound? = null
+    private val clock = PlayClock()
+    private var held: Decoded.Frame? = null
+    private var shownUs = 0L
+    private var shownNs = 0L
+    // After open, play or seek: the sound and the clock start together with the first frame from syncUs on.
+    private var syncing = false
+    private var syncUs = 0L
+    private var syncPreview = 0
     private var fps = 30f
     private var demoIndex = 0
     private var demoStatic: IntArray? = null
@@ -101,6 +111,7 @@ class MotionRuntime(private val context: Context) {
             try {
                 val video = VideoDecoder(context, uri)
                 decoder = video
+                sound = ClipSound.open(context, uri)
                 fps = video.fps
                 updateSpan(video.fps)
                 modeValue = "file"
@@ -114,7 +125,7 @@ class MotionRuntime(private val context: Context) {
                     message = ""
                     detail = detailValue
                 }
-                nextDue = 0L
+                syncFrom(0L)
             } catch (error: Exception) {
                 modeValue = "idle"
                 val text = error.message ?: "Не мога да отворя този клип."
@@ -189,13 +200,38 @@ class MotionRuntime(private val context: Context) {
 
     fun togglePlay() {
         commands.add {
-            if (modeValue == "file") {
-                playingValue = !playingValue
-                val nowPlaying = playingValue
-                onMain { playing = nowPlaying }
-                nextDue = 0L
+            if (modeValue == "file") switchPlaying(!playingValue)
+        }
+    }
+
+    /**
+     * The app is no longer on screen: stop the sound, and save a running recording while there is time.
+     * If the app is closed during a recording, the file stays unfinished and cannot be played.
+     */
+    fun pause() {
+        commands.add {
+            if (modeValue == "file" && playingValue) switchPlaying(false)
+            if (recordingValue) {
+                finishRecording(true)
+                onMain {
+                    Toast.makeText(context, tr("Записът спря и е запазен", "Recording stopped and saved"), Toast.LENGTH_LONG)
+                        .show()
+                }
             }
         }
+    }
+
+    private fun switchPlaying(on: Boolean) {
+        playingValue = on
+        onMain { playing = on }
+        syncFrom(held?.timeUs ?: if (syncing) syncUs else shownUs)
+    }
+
+    private fun syncFrom(clipUs: Long) {
+        sound?.pause()
+        syncing = true
+        syncUs = clipUs
+        syncPreview = 0
     }
 
     fun seek(fraction: Float) {
@@ -205,7 +241,8 @@ class MotionRuntime(private val context: Context) {
             history.clear()
             positionValue = fraction
             onMain { position = fraction }
-            nextDue = 0L
+            held = null
+            syncFrom((video.durationUs * fraction.coerceIn(0f, 0.99f)).toLong())
         }
     }
 
@@ -239,6 +276,7 @@ class MotionRuntime(private val context: Context) {
     }
 
     private fun loop() {
+        removeUnfinishedFiles(context)
         while (true) {
             while (true) {
                 val command = commands.poll() ?: break
@@ -275,24 +313,64 @@ class MotionRuntime(private val context: Context) {
             Thread.sleep(40)
             return
         }
-        if (!waitForFrame()) return
-        when (val decoded = video.next()) {
-            is Decoded.Frame -> {
-                show(decoded.raw)
-                if (video.durationUs > 0) {
-                    positionValue = (positionValue + 1f / video.frameCount.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val shown = positionValue
-                    onMain { position = shown }
-                }
+        val frame = held ?: when (val decoded = video.next(skipBefore())) {
+            is Decoded.Frame -> decoded.also { held = it }
+            Decoded.Skipped -> return
+            Decoded.Pending -> {
+                Thread.sleep(5)
+                return
             }
             Decoded.End -> {
                 video.seekToStart()
                 history.clear()
+                syncFrom(0L)
                 positionValue = 0f
                 onMain { position = 0f }
+                return
             }
-            Decoded.Pending -> Thread.sleep(5)
         }
+        if (syncing) {
+            if (frame.timeUs < syncUs && syncPreview < 2) {
+                // The decoder starts at an earlier key frame. Show the motion between its first two frames,
+                // so dragging the slider is not blind.
+                syncPreview++
+                held = null
+                if (syncPreview == 2 || effectsOn) {
+                    show(frame.raw)
+                } else {
+                    history.add(frame.raw.pixels, frame.raw.width, frame.raw.height)
+                }
+                return
+            }
+            if (syncPreview > 0) history.clear()
+            syncing = false
+            clock.start(frame.timeUs, System.nanoTime())
+            sound?.playFrom(frame.timeUs)
+        }
+        val heard = sound?.positionUs ?: -1L
+        if (heard >= 0L) clock.follow(heard, System.nanoTime())
+        val waitMs = (frame.timeUs - clock.timeUs(System.nanoTime())) / 1000
+        if (waitMs > 2) {
+            Thread.sleep(waitMs.coerceAtMost(30))
+            return
+        }
+        held = null
+        shownUs = frame.timeUs
+        shownNs = System.nanoTime()
+        show(frame.raw)
+        if (video.durationUs > 0) {
+            positionValue = (frame.timeUs.toFloat() / video.durationUs).coerceIn(0f, 1f)
+            val shown = positionValue
+            onMain { position = shown }
+        }
+    }
+
+    /** Every frame is processed while the phone keeps up. Late ones are skipped, but never all of them. */
+    private fun skipBefore(): Long {
+        if (syncing) return if (syncPreview >= 2) syncUs else Long.MIN_VALUE
+        val now = System.nanoTime()
+        if (now - shownNs > 250_000_000L) return Long.MIN_VALUE
+        return clock.timeUs(now) - 60_000L
     }
 
     private fun stepCamera() {
@@ -321,7 +399,18 @@ class MotionRuntime(private val context: Context) {
             history.add(frame.pixels, frame.width, frame.height)
             history.render(tuned())
         }
-        if (recordingValue) writeRecording(rendered, frame.width, frame.height)
+        if (recordingValue) {
+            try {
+                writeRecording(rendered, frame.width, frame.height)
+            } catch (_: Exception) {
+                // Trying again with every frame would leave a new file each time. Keep what is already saved.
+                finishRecording(true)
+                onMain {
+                    Toast.makeText(context, tr("Записът спря заради грешка", "Recording stopped: error"), Toast.LENGTH_LONG)
+                        .show()
+                }
+            }
+        }
         val nextDetail = when (modeValue) {
             "live" -> "Камера    ${frame.width}×${frame.height}"
             "demo" -> "Демо    неподвижното изчезва"
@@ -407,6 +496,8 @@ class MotionRuntime(private val context: Context) {
             return
         }
         playingValue = false
+        held = null
+        sound?.pause()
         exportingValue = true
         onMain {
             playing = false
@@ -422,7 +513,6 @@ class MotionRuntime(private val context: Context) {
         video.seekToStart()
         val exportHistory = MotionHistory(snapshot.span * 2 + 3)
         val audio = AudioCopier(context, video.uri)
-        val audioFormat = audio.format
         var recorder: Mp4Encoder? = null
         var count = 0
         var pending = 0
@@ -435,18 +525,23 @@ class MotionRuntime(private val context: Context) {
                 when (val decoded = video.next()) {
                     is Decoded.Frame -> {
                         pending = 0
-                        val current = recorder ?: Mp4Encoder(
-                            context,
-                            decoded.raw.width,
-                            decoded.raw.height,
-                            video.fps,
-                            audioFormat != null,
-                        ).also {
-                            it.start()
-                            if (audioFormat != null) it.setAudioFormat(audioFormat)
-                            recorder = it
-                        }
                         if (origin == Long.MIN_VALUE) origin = decoded.timeUs
+                        val current = recorder ?: run {
+                            // An audio track without samples would break the saved file.
+                            val end = if (video.durationUs > 0L) origin + video.durationUs else Long.MAX_VALUE
+                            val audioFormat = if (audio.hasSamples(origin, end)) audio.format else null
+                            Mp4Encoder(
+                                context,
+                                decoded.raw.width,
+                                decoded.raw.height,
+                                video.fps,
+                                audioFormat != null,
+                            ).also {
+                                it.start()
+                                if (audioFormat != null) it.setAudioFormat(audioFormat)
+                                recorder = it
+                            }
+                        }
                         var stamp = (decoded.timeUs - origin).coerceAtLeast(0L)
                         if (stamp <= lastStamp) stamp = lastStamp + period
                         lastStamp = stamp
@@ -462,7 +557,10 @@ class MotionRuntime(private val context: Context) {
                             exportHistory.add(decoded.raw.pixels, decoded.raw.width, decoded.raw.height)
                             exportHistory.render(snapshot)
                         }
-                        current.write(pixels, stamp)
+                        // Nothing has moved yet in the first frame, and the gallery uses it as a cover.
+                        // It gets the picture of the second one.
+                        if (count == 1) current.write(pixels, 0L)
+                        if (count > 0) current.write(pixels, stamp)
                         count++
                         if (saved > 0) positionValue = count.toFloat() / saved
                         val percent = if (saved > 0) count * 100 / saved else count
@@ -473,6 +571,7 @@ class MotionRuntime(private val context: Context) {
                         }
                     }
                     Decoded.End -> break
+                    Decoded.Skipped -> Unit
                     Decoded.Pending -> {
                         pending++
                         Thread.sleep(5)
@@ -512,6 +611,7 @@ class MotionRuntime(private val context: Context) {
             }
             video.seekToStart()
             history.clear()
+            syncFrom(0L)
         }
     }
 
@@ -522,6 +622,9 @@ class MotionRuntime(private val context: Context) {
         latestCamera.set(null)
         decoder?.close()
         decoder = null
+        sound?.close()
+        sound = null
+        held = null
         history.clear()
         iir.reset()
         playingValue = false

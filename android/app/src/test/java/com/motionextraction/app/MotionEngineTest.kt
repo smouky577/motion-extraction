@@ -16,12 +16,20 @@ class MotionEngineTest {
     }
 
     @Test
-    fun waitsUntilTheDelayExists() {
+    fun firstFrameIsNeverTheOriginal() {
         val history = MotionHistory()
-        val frame = IntArray(4) { 0xFF112233.toInt() }
-        history.add(frame, 2, 2)
-        val out = history.render(MotionSettings(delay = 1))
-        assertEquals(0xFF112233.toInt(), out[0])
+        history.add(IntArray(4) { 0xFF112233.toInt() }, 2, 2)
+        val out = history.render(MotionSettings(delay = 5))
+        assertTrue(out.all { it == 0xFF7F7F7F.toInt() })
+    }
+
+    @Test
+    fun usesTheOldestFrameUntilTheDelayExists() {
+        val history = MotionHistory()
+        history.add(IntArray(4) { 0xFF000000.toInt() }, 2, 2)
+        history.add(IntArray(4) { 0xFFFFFFFF.toInt() }, 2, 2)
+        val out = history.render(MotionSettings(delay = 5))
+        assertTrue(out.all { it == 0xFFFFFFFF.toInt() })
     }
 
     @Test

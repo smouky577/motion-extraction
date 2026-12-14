@@ -2,7 +2,6 @@ package com.motionextraction.app
 
 import android.content.ContentValues
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -19,14 +18,17 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.MediaStore
 import android.util.Size
 import android.view.Surface
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 
 data class RawFrame(val pixels: IntArray, val width: Int, val height: Int)
@@ -360,7 +362,7 @@ class VideoDecoder(context: Context, val uri: Uri) {
     private fun openDecoder(mime: String, track: Int): MediaCodec {
         val fast = extractor.getTrackFormat(track)
         if (Build.VERSION.SDK_INT >= 23) {
-            fast.setInteger(MediaFormat.KEY_OPERATING_RATE, fps.toInt().coerceAtLeast(240).coerceAtMost(960))
+            fast.setInteger(MediaFormat.KEY_OPERATING_RATE, ceil(fps).toInt())
             fast.setInteger(MediaFormat.KEY_PRIORITY, 1)
         }
         val codec = MediaCodec.createDecoderByType(mime)
@@ -377,7 +379,8 @@ class VideoDecoder(context: Context, val uri: Uri) {
         }
     }
 
-    fun next(): Decoded {
+    /** Frames earlier than [skipBeforeUs] are decoded but not converted, which is much faster. */
+    fun next(skipBeforeUs: Long = Long.MIN_VALUE): Decoded {
         val codec = decoder ?: return Decoded.End
         val info = MediaCodec.BufferInfo()
         val spins = if (inputDone) 24 else 3
@@ -403,6 +406,15 @@ class VideoDecoder(context: Context, val uri: Uri) {
             if (outIndex >= 0) {
                 val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 val timeUs = info.presentationTimeUs
+                if (eos && info.size == 0) {
+                    // Only the end mark. Reading it as a picture added a false frame after the last one.
+                    codec.releaseOutputBuffer(outIndex, false)
+                    return Decoded.End
+                }
+                if (!eos && timeUs < skipBeforeUs) {
+                    codec.releaseOutputBuffer(outIndex, false)
+                    return Decoded.Skipped
+                }
                 val image = try {
                     codec.getOutputImage(outIndex)
                 } catch (_: Exception) {
@@ -456,6 +468,7 @@ class VideoDecoder(context: Context, val uri: Uri) {
 
 sealed class Decoded {
     data class Frame(val raw: RawFrame, val timeUs: Long = 0L) : Decoded()
+    data object Skipped : Decoded()
     data object Pending : Decoded()
     data object End : Decoded()
 }
@@ -556,16 +569,23 @@ class Mp4Encoder(
             if (Build.VERSION.SDK_INT >= 29) {
                 put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Motion Extraction")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
+            } else {
+                put(MediaStore.Video.Media.DATA, legacyPath(Environment.DIRECTORY_MOVIES, "mp4"))
             }
         }
         val target = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
             ?: error("Не мога да създам видеото.")
         uri = target
-        val pfd = context.contentResolver.openFileDescriptor(target, "w") ?: error("Не мога да запиша видеото.")
-        descriptor = pfd
-        colorFormat = chooseColorFormat()
-        encoder = startEncoder()
-        muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            val pfd = context.contentResolver.openFileDescriptor(target, "w") ?: error("Не мога да запиша видеото.")
+            descriptor = pfd
+            colorFormat = chooseColorFormat()
+            encoder = startEncoder()
+            muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        } catch (error: Throwable) {
+            stop(false) // Do not leave the empty file behind.
+            throw error
+        }
     }
 
     private fun startEncoder(): MediaCodec {
@@ -620,18 +640,19 @@ class Mp4Encoder(
     fun stop(keep: Boolean) {
         val codec = encoder
         if (codec != null) {
-            val index = codec.dequeueInputBuffer(10_000)
-            if (index >= 0) {
-                codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-            }
-            drain(true)
             try {
+                val index = codec.dequeueInputBuffer(10_000)
+                if (index >= 0) {
+                    codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                }
+                drain(true)
                 codec.stop()
             } catch (_: Exception) {
             }
             codec.release()
         }
         encoder = null
+        var written = false
         synchronized(lock) {
             expectAudio = false
             try {
@@ -642,16 +663,19 @@ class Mp4Encoder(
                 if (muxerStarted) muxer?.stop()
             } catch (_: Exception) {
             }
+            written = muxerStarted
             muxer?.release()
             muxer = null
         }
         descriptor?.close()
         descriptor = null
         val target = uri
-        if (target != null && Build.VERSION.SDK_INT >= 29) {
-            if (keep) {
-                val values = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-                context.contentResolver.update(target, values, null, null)
+        if (target != null) {
+            if (keep && written) {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val values = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                    context.contentResolver.update(target, values, null, null)
+                }
             } else {
                 context.contentResolver.delete(target, null, null)
                 uri = null
@@ -745,6 +769,10 @@ class Mp4Encoder(
     }
 }
 
-fun bitmapFrom(frame: RawFrame): Bitmap {
-    return Bitmap.createBitmap(frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888)
+/** Android 8 and 9 have no RELATIVE_PATH: the full path in Movies or Pictures is given instead. */
+@Suppress("DEPRECATION")
+fun legacyPath(directory: String, extension: String): String {
+    val folder = File(Environment.getExternalStoragePublicDirectory(directory), "Motion Extraction")
+    folder.mkdirs()
+    return File(folder, "motion-${System.currentTimeMillis()}.$extension").absolutePath
 }

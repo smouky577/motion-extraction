@@ -38,6 +38,18 @@ class AudioCopier(context: Context, uri: Uri) {
         }
     }
 
+    /** False when the clip has an audio track with nothing in it for this part of the video. */
+    fun hasSamples(originUs: Long, endUs: Long): Boolean {
+        if (format == null) return false
+        extractor.seekTo(originUs.coerceAtLeast(0L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        while (true) {
+            val time = extractor.sampleTime
+            if (time < 0L || time > endUs) return false
+            if (time >= originUs) return true
+            if (!extractor.advance()) return false
+        }
+    }
+
     /** Writes audio samples from [originUs] to [endUs] (clip time), shifted to start at 0. */
     fun copyTo(target: Mp4Encoder, originUs: Long, endUs: Long) {
         val source = format ?: return

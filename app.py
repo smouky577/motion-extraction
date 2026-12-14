@@ -29,6 +29,7 @@ except Exception as exc:
     )
     raise SystemExit(1) from exc
 
+from clip_sound import ClipSound, PlayClock, extract_wav
 from engine import (
     IIR_MODES,
     IirMotion,
@@ -394,6 +395,12 @@ class MotionApp:
         self.src_w = 0
         self.src_h = 0
         self.next_due: float | None = None
+        self.sound = ClipSound()
+        self.clock = PlayClock()
+        self.held: tuple[np.ndarray, float] | None = None
+        self.shown_at = 0.0
+        # After open, play or seek the sound and the clock start together with the next frame.
+        self.syncing = True
         self.rendered_gen = -1
         self.record_writer = None
         self.record_path = ""
@@ -1460,6 +1467,9 @@ class MotionApp:
                 self.wake.wait(0.05)
                 self.wake.clear()
                 continue
+            if self.play_mode == "file":
+                self.step_file(settings, generation)
+                continue
             if not self.wait_frame_slot():
                 continue
             self.advance_clock()
@@ -1510,7 +1520,7 @@ class MotionApp:
         elif kind == "toggle":
             if self.play_mode == "file" and self.cap is not None:
                 self.playing = not self.playing
-                self.next_due = None
+                self.resync()
                 self.publish_state(playing=self.playing, mode="file")
         elif kind == "seek":
             self.seek_to(int(command[1]))
@@ -1526,6 +1536,9 @@ class MotionApp:
         if self.cap is not None:
             self.cap.release()
             self.cap = None
+        self.sound.close()
+        self.held = None
+        self.syncing = True
         self.buffer.clear()
         self.playing = False
         self.play_mode = "idle"
@@ -1551,6 +1564,7 @@ class MotionApp:
         if fps < 1 or fps > 240:
             fps = 30.0
         self.cap = capture
+        self.sound.load(path)
         self.file_path = path
         self.file_fps = fps
         self.file_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
@@ -1662,7 +1676,8 @@ class MotionApp:
             self.buffer.append(downscale(raw, 1280, 720))
             index += 1
         self.frame_index = index - 1
-        self.next_due = None
+        self.held = None
+        self.resync()
         if not self.buffer:
             return
         self.rendered_gen = generation
@@ -1682,6 +1697,7 @@ class MotionApp:
         position = max(0, self.frame_index)
         source = self.file_path
         self.playing = False
+        self.resync()
         self.publish_state(playing=False, export=0.0, message="")
         if self.cap is not None:
             self.cap.release()
@@ -1845,18 +1861,68 @@ class MotionApp:
         cv2.rectangle(frame, (x2, height - 130), (x2 + 130, height - 78), (40, 170, 230), -1)
         return frame
 
+    def resync(self) -> None:
+        self.sound.stop()
+        self.syncing = True
+
+    def step_file(self, settings: Settings, generation: int) -> None:
+        """One step of an opened clip. Every frame is drawn while the PC keeps up, late ones are skipped."""
+        if self.cap is None:
+            return
+        if self.sound.became_ready():
+            self.syncing = True
+        if self.held is None:
+            if not self.cap.grab():
+                self.restart_file()
+                return
+            when = self.cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+            if when <= 0.0:
+                when = (self.frame_index + 1) / self.file_fps
+            now = time.perf_counter()
+            late = self.clock.time(now) - when > 0.06
+            if late and not self.syncing and now - self.shown_at < 0.25:
+                self.frame_index += 1
+                return
+            ok, frame = self.cap.retrieve()
+            if not ok:
+                self.restart_file()
+                return
+            self.read_fails = 0
+            self.held = (frame, when)
+        frame, when = self.held
+        if self.syncing:
+            self.syncing = False
+            self.clock.start(when, time.perf_counter())
+            self.sound.play(when)
+        heard = self.sound.position()
+        if heard is not None:
+            self.clock.follow(heard, time.perf_counter())
+        wait = when - self.clock.time(time.perf_counter())
+        if wait > 0.001:
+            self.wait_until(time.perf_counter() + min(wait, 0.03))
+            return
+        self.held = None
+        self.shown_at = time.perf_counter()
+        self.take_frame(frame, settings, generation)
+
+    def restart_file(self) -> None:
+        self.read_fails += 1
+        if self.read_fails > 1:
+            self.publish_state(message="Източникът спря.")
+            self.handle_command(("stop",))
+            return
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        self.buffer.clear()
+        self.frame_index = -1
+        self.rendered_gen = -1
+        self.resync()
+
     def step_capture(self, settings: Settings, generation: int) -> None:
         if self.cap is None:
             return
         ok, frame = self.cap.read()
         if not ok:
             self.read_fails += 1
-            if self.play_mode == "file" and self.cap is not None and self.read_fails == 1:
-                self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                self.buffer.clear()
-                self.frame_index = -1
-                self.rendered_gen = -1
-                return
             if self.play_mode == "live" and self.read_fails < 20:
                 return
             self.publish_state(message="Източникът спря.")
@@ -1866,6 +1932,9 @@ class MotionApp:
         if self.play_mode == "live":
             self.note_time()
             self.apply_exposure(settings)
+        self.take_frame(frame, settings, generation)
+
+    def take_frame(self, frame: np.ndarray, settings: Settings, generation: int) -> None:
         raw = normalize(frame)
         self.src_h, self.src_w = raw.shape[:2]
         self.buffer.append(downscale(raw, 1280, 720))
@@ -1915,7 +1984,7 @@ class MotionApp:
         except Exception:
             pass
         if self.worker.is_alive():
-            self.worker.join(timeout=4.0 if exporting else 0.4)
+            self.worker.join(timeout=4.0 if exporting else 2.0)
         try:
             self.root.destroy()
         except tk.TclError:
@@ -1984,6 +2053,10 @@ def check_sound_export(video: str, folder: str) -> str:
                 frames = sum(1 for _ in check.decode(check.streams.video[0]))
                 if frames < 10:
                     return f"muxed video too short ({frames})"
+            wav = extract_wav(out)
+            if wav is None or os.path.getsize(wav) < 100_000:
+                return f"no sound for the player ({codec} -> {out_ext})"
+            remove_quietly(wav)
         finally:
             for path in (tone, out, os.path.join(folder, "motion_extract_video.avi")):
                 remove_quietly(path)
@@ -2054,6 +2127,12 @@ def run_self_test() -> int:
         check.release()
         if not ok or count < 10:
             print("self-test: export unreadable", count, ok)
+            return 1
+        if abs(int(frame[5, 5, 0]) - 127) > 12:
+            print("self-test: the first frame is not processed", frame[5, 5])
+            return 1
+        if extract_wav(exported) is not None:
+            print("self-test: a clip without sound gave a WAV")
             return 1
         sound_error = check_sound_export(exported, tempfile.gettempdir())
         if sound_error:

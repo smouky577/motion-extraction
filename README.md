@@ -6,11 +6,11 @@
 
 ## Телефон
 
-Свали **Motion-Extraction-1.3.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
+Свали **Motion-Extraction-1.4.apk** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го инсталирай. Ако Android попита, разреши инсталация от този файл.
 
 Кодът за телефона е в папката `android`.
 
-Горе са **Отвори**, **Камера** и **Запис**, долу **Пусни**, **Експорт** и **Демо**. Жълтото показва какво е пуснато. **Експорт** обработва целия клип и пази звука му. **Запис** с камерата записва и звук от микрофона (при първия запис телефонът пита за разрешение). Демото е без звук.
+Горе са **Отвори**, **Камера** и **Запис**, долу **Пусни**, **Експорт** и **Демо**. Жълтото показва какво е пуснато. Докато гледаш отворен клип, се чува и звукът му. **Експорт** обработва целия клип и пази звука му. **Запис** с камерата записва и звук от микрофона (при първия запис телефонът пита за разрешение). Демото е без звук.
 
 За цял екран цъкни знака долу вдясно на картината. Часът и бутоните на телефона остават, а най-долу е бутонът **Запис**. С „Назад“ или със същия знак се връщаш.
 
@@ -18,11 +18,11 @@
 
 ## Windows
 
-Свали **Motion-Extraction-1.3.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
+Свали **Motion-Extraction-1.4.exe** от [Releases](https://github.com/smouky577/motion-extraction/releases) и го пусни с двоен клик. Не се инсталира нищо друго, Python не е нужен. Файлът може да стои навсякъде, например на работния плот или на флашка.
 
 Първото пускане отнема няколко секунди. Ако Windows покаже „Windows protected your PC“, натисни **More info** и после **Run anyway**. Това се случва, защото файлът не е подписан.
 
-**Експорт** обработва целия клип и пази звука му. **Запис** записва камерата или демото, без звук. Долу вдясно на празната картина има същият QR код с обяснение като в телефона. Цъкни го и той става голям, цъкни още веднъж и се записва като снимка в `Pictures\Motion Extraction`.
+Докато гледаш отворен клип, се чува и звукът му. **Експорт** обработва целия клип и пази звука му. **Запис** записва камерата или демото, без звук. Долу вдясно на празната картина има същият QR код с обяснение като в телефона. Цъкни го и той става голям, цъкни още веднъж и се записва като снимка в `Pictures\Motion Extraction`.
 
 ### За програмисти
 
@@ -54,11 +54,11 @@ There is a phone app and a Windows app.
 
 ## Phone
 
-Download **Motion-Extraction-1.3.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
+Download **Motion-Extraction-1.4.apk** from [Releases](https://github.com/smouky577/motion-extraction/releases) and install it. Allow installation from this file if Android asks.
 
 The phone source is in the `android` folder.
 
-At the top are **Open**, **Camera** and **Record**, at the bottom **Play**, **Export** and **Demo**. Yellow shows what is running. **Export** processes the whole clip and keeps its sound. **Record** with the camera also records sound from the microphone (the phone asks for permission the first time). The demo has no sound.
+At the top are **Open**, **Camera** and **Record**, at the bottom **Play**, **Export** and **Demo**. Yellow shows what is running. An opened clip plays with its sound. **Export** processes the whole clip and keeps its sound. **Record** with the camera also records sound from the microphone (the phone asks for permission the first time). The demo has no sound.
 
 For full screen, tap the sign in the bottom right corner of the picture. The phone's clock and buttons stay, and the **Record** button sits at the bottom. Back or the same sign brings you back.
 
@@ -66,11 +66,11 @@ In the bottom right corner of the black screen there is a small QR code with a g
 
 ## Windows
 
-Download **Motion-Extraction-1.3.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
+Download **Motion-Extraction-1.4.exe** from [Releases](https://github.com/smouky577/motion-extraction/releases) and double-click it. Nothing else needs to be installed, and Python is not needed. The file can live anywhere, for example on the desktop or a USB stick.
 
 The first start takes a few seconds. If Windows shows "Windows protected your PC", click **More info** and then **Run anyway**. This happens because the file is not signed.
 
-**Export** processes the whole clip and keeps its sound. **Record** records the camera or the demo, without sound. In the bottom right corner of the empty picture there is the same help QR code as on the phone. Click it and it gets big, click again and it is saved as a picture in `Pictures\Motion Extraction`.
+An opened clip plays with its sound. **Export** processes the whole clip and keeps its sound. **Record** records the camera or the demo, without sound. In the bottom right corner of the empty picture there is the same help QR code as on the phone. Click it and it gets big, click again and it is saved as a picture in `Pictures\Motion Extraction`.
 
 ### For developers
 
